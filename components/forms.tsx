@@ -81,7 +81,10 @@ export function JobForm({ value }: { value: JobInput }) {
             disabled={busy || !v.description.trim()}
             onClick={async () => {
               const r = await send({ type: "parseJob", text: v.description });
-              if (r?.job) set({ ...v, ...r.job });
+              const found = Object.entries(r?.job || {}).filter(
+                ([, x]) => typeof x === "string" && x.trim(),
+              );
+              if (found.length) set({ ...v, ...Object.fromEntries(found) });
             }}
           >
             <Sparkles />

@@ -96,6 +96,11 @@ export async function ask(
       u.output = answer.usage.outputTokens || 0;
     }
   });
+  if (answer.finishReason === "length")
+    throw new Problem(
+      provider +
+        " · Réponse interrompue par la limite de longueur. Raccourcissez le texte et réessayez.",
+    );
   if (!text)
     throw new Problem(
       provider +
@@ -105,9 +110,10 @@ export async function ask(
 }
 function json<T>(schema: z.ZodType<T>, raw: string): T {
   try {
-    return schema.parse(
-      JSON.parse(raw.replace(/^```(json)?\s*|\s*```$/gi, "")),
-    );
+    // Models sometimes wrap the object in prose or code fences.
+    const start = raw.indexOf("{"),
+      end = raw.lastIndexOf("}");
+    return schema.parse(JSON.parse(raw.slice(start, end + 1)));
   } catch {
     throw new Problem(
       "Réponse IA incomplète. Réessayez ou saisissez les données manuellement.",
@@ -134,7 +140,12 @@ export async function extract(
         ),
       ),
     };
-  const field = z.string().max(800);
+  // Only short fields: echoing the pasted description back would exceed the
+  // output limit or the timeout on ordinary job ads. The form keeps the text.
+  const field = z
+    .string()
+    .nullish()
+    .transform((v) => (v ?? "").trim().slice(0, 800));
   return {
     job: json(
       z.object({
@@ -142,13 +153,12 @@ export async function extract(
         company: field,
         location: field,
         salary: field,
-        description: z.string().max(24000),
       }),
       await ask(
         s,
         actor,
         "Import",
-        "Extrais la première offre de cette alerte. Objet JSON uniquement, champs texte title, company, location, salary, description. Chaîne vide si absent.",
+        "Extrais la première offre de cette alerte. Objet JSON uniquement, champs texte title, company, location, salary. Chaîne vide si absent.",
         text,
       ),
     ),

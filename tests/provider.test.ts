@@ -67,7 +67,6 @@ it("extracts a synthetic job from an Anthropic response", async () => {
     company: "Exemple",
     location: "Lyon",
     salary: "45k",
-    description: "CDI",
   };
   vi.stubGlobal("fetch", async () =>
     Response.json({
@@ -85,6 +84,48 @@ it("extracts a synthetic job from an Anthropic response", async () => {
     job,
   );
   expect(state.usage[0].failed).toBe(false);
+});
+it("accepts wrapped job JSON with null fields", async () => {
+  vi.stubGlobal("fetch", async () =>
+    Response.json({
+      id: "msg_test",
+      type: "message",
+      role: "assistant",
+      model: "claude-haiku-5-5",
+      content: [
+        {
+          type: "text",
+          text: 'Voici l’offre :\n```json\n{"title":"Ingénieur","company":"Exemple","location":null,"salary":null}\n```',
+        },
+      ],
+      stop_reason: "end_turn",
+      stop_sequence: null,
+      usage: { input_tokens: 100, output_tokens: 30 },
+    }),
+  );
+  expect((await extract(state, actor, "Ingénieur Lyon", false)).job).toEqual({
+    title: "Ingénieur",
+    company: "Exemple",
+    location: "",
+    salary: "",
+  });
+});
+it("reports a truncated job extraction", async () => {
+  vi.stubGlobal("fetch", async () =>
+    Response.json({
+      id: "msg_test",
+      type: "message",
+      role: "assistant",
+      model: "claude-haiku-5-5",
+      content: [{ type: "text", text: '{"title":"Ingé' }],
+      stop_reason: "max_tokens",
+      stop_sequence: null,
+      usage: { input_tokens: 100, output_tokens: 3700 },
+    }),
+  );
+  await expect(
+    extract(state, actor, "Ingénieur Lyon", false),
+  ).rejects.toThrow("limite de longueur");
 });
 it("saves a synthetic OpenAI score", async () => {
   state = initialWithJob();
