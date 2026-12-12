@@ -1,5 +1,10 @@
 import { useState } from "react";
 import {
+  defaultRoute,
+  routesSchema,
+  sameRoute,
+  settingsSchema,
+  type Settings as Preferences,
   monthCount,
   newSearch,
   Search,
@@ -51,7 +56,76 @@ function Key({ provider }: { provider: Vendor }) {
 export function Settings() {
   const { state, send, busy, members, sources } = useSpace(),
     [s, set] = useState(state.settings),
-    [rev, version] = useState(state.settingsRev);
+    [rev, version] = useState(state.settingsRev),
+    [routeError, setRouteError] = useState(""),
+    [formError, setFormError] = useState("");
+  const outdated = state.settingsRev !== rev;
+  const saved = state.settings.routes;
+  const modelEdited = tasks.some((t) => !sameRoute(s.routes[t], saved[t]));
+  const claudeOnly = tasks.every((t) => saved[t].provider === "Anthropic");
+  async function saveRoutes(
+    next: Preferences["routes"],
+    changed = tasks.slice(),
+  ) {
+    if (busy || outdated) return;
+    setRouteError("");
+    const parsed = routesSchema.safeParse(next);
+    if (!parsed.success) {
+      setRouteError(
+        "Identifiant de modèle invalide pour « " +
+          parsed.error.issues[0].path[0].toString() +
+          " ».",
+      );
+      return;
+    }
+    const result = await send({ type: "routes", value: parsed.data, rev });
+    if (!result) {
+      setRouteError(
+        "Enregistrement des modèles non confirmé. Actualisez la page pour vérifier le fournisseur actif.",
+      );
+      return;
+    }
+    set((prev) => {
+      const routes = { ...prev.routes };
+      for (const task of changed) routes[task] = parsed.data[task];
+      return { ...prev, routes };
+    });
+    version(rev + 1);
+  }
+  async function saveSettings() {
+    setFormError("");
+    const parsed = settingsSchema.safeParse(s);
+    if (!parsed.success) {
+      const [group, index, field] = parsed.error.issues[0].path;
+      const label =
+        group === "searches"
+          ? "Recherche " +
+            (Number(index) + 1) +
+            " · " +
+            ({
+              roles: "poste requis",
+              country: "code pays à deux lettres",
+              location: "ville ou zone requise",
+            }[String(field)] || "champ invalide")
+          : group === "routes"
+            ? "Identifiant du modèle pour « " + String(index) + " »"
+            : group === "weights"
+              ? "Importance des critères (1 à 10)"
+              : group === "threshold"
+                ? "Seuil (0 à 100 %)"
+                : "Plafond ou tarifs IA";
+      setFormError("Réglages non enregistrés. " + label + ".");
+      return;
+    }
+    if (await send({ type: "settings", value: parsed.data, rev })) {
+      set(parsed.data);
+      version(rev + 1);
+      setRouteError("");
+    } else
+      setFormError(
+        "Réglages non enregistrés. Vérifiez la connexion et actualisez la page.",
+      );
+  }
   const usage = monthCount(state);
   const estimated =
     usage.reduce((a, x) => a + x.input * s.priceIn + x.output * s.priceOut, 0) /
@@ -62,14 +136,18 @@ export function Settings() {
       searches: s.searches.map((x) => (x.id === id ? { ...x, ...v } : x)),
     });
   const save = (
-    <Button
-      disabled={busy}
-      onClick={async () => {
-        if (await send({ type: "settings", value: s, rev })) version(rev + 1);
-      }}
-    >
-      Enregistrer les réglages
-    </Button>
+    <>
+      {formError && <p role="alert">{formError}</p>}
+      {outdated && (
+        <p role="alert">
+          Les réglages ont changé dans une autre session. Actualisez la page
+          avant de continuer.
+        </p>
+      )}
+      <Button disabled={busy || outdated} onClick={saveSettings}>
+        Enregistrer les réglages
+      </Button>
+    </>
   );
   return (
     <>
@@ -234,6 +312,34 @@ export function Settings() {
             />
           ))}
         </div>
+        <h3>Fournisseurs et modèles</h3>
+        <p>
+          Le choix du fournisseur est enregistré immédiatement pour l’équipe.
+          Les identifiants modifiés manuellement doivent être enregistrés.
+        </p>
+        <div className="actions">
+          <Button
+            variant="outline"
+            disabled={busy || outdated || claudeOnly}
+            onClick={() => {
+              const next = { ...saved };
+              const changed = tasks.filter(
+                (t) => saved[t].provider !== "Anthropic",
+              );
+              for (const t of changed) next[t] = defaultRoute(t, "Anthropic");
+              void saveRoutes(next, changed);
+            }}
+          >
+            {claudeOnly
+              ? "Anthropic pour toutes les tâches"
+              : "Utiliser Anthropic partout"}
+          </Button>
+        </div>
+        <p>
+          Évaluation active · <b>{saved.Évaluation.provider}</b> ·{" "}
+          {saved.Évaluation.model}
+        </p>
+        {routeError && <p role="alert">{routeError}</p>}
         {tasks.map((t) => {
           const r = s.routes[t];
           return (
@@ -245,25 +351,20 @@ export function Settings() {
                   usage.filter((u) => u.task === t).length +
                   " appel(s)"
                 }
-                value={r.provider}
+                value={saved[t].provider}
+                disabled={busy || outdated}
                 choices={vendors}
                 on={(p) =>
-                  set({
-                    ...s,
-                    routes: {
-                      ...s.routes,
-                      [t]: {
-                        provider: p as Vendor,
-                        model:
-                          p === "OpenAI" ? "gpt-4.1-mini" : "claude-sonnet-4-6",
-                      },
-                    },
-                  })
+                  void saveRoutes(
+                    { ...saved, [t]: defaultRoute(t, p as Vendor) },
+                    [t],
+                  )
                 }
               />
               <Field
-                label="Identifiant du modèle"
-                value={r.model}
+                label={"Identifiant du modèle · " + t}
+                disabled={busy || outdated}
+                value={outdated ? saved[t].model : r.model}
                 on={(model) =>
                   set({ ...s, routes: { ...s.routes, [t]: { ...r, model } } })
                 }
@@ -271,6 +372,14 @@ export function Settings() {
             </div>
           );
         })}
+        {modelEdited && !outdated && (
+          <div className="actions">
+            <span>Identifiants modifiés, en attente d’enregistrement.</span>
+            <Button disabled={busy} onClick={() => saveRoutes(s.routes)}>
+              Enregistrer les modèles
+            </Button>
+          </div>
+        )}
         {save}
       </section>
     </>

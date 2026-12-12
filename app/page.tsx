@@ -18,7 +18,7 @@ import {
   UsersRound,
   X,
 } from "lucide-react";
-import { Command, Result, today, View } from "@/lib/model";
+import { Command, Result, taskFor, today, View } from "@/lib/model";
 import {
   Avatar,
   Button,
@@ -216,10 +216,13 @@ export default function App() {
     if (busy) return;
     wait(true);
     try {
+      const task = taskFor(c);
       const r = await fetch("/api/workspace", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(c),
+        body: JSON.stringify(
+          task ? { ...c, expectedRoute: view?.state.settings.routes[task] } : c,
+        ),
       });
       const data = await r.json();
       if (r.status === 401) {
@@ -230,8 +233,12 @@ export default function App() {
         notify(data.error);
         return;
       }
-      revision.current = data.view.revision;
-      show(data.view);
+      revision.current = Math.max(revision.current, data.view.revision);
+      show((old) =>
+        old && old.me === data.view.me && old.revision > data.view.revision
+          ? old
+          : data.view,
+      );
       notify(data.result.message || "Modifications enregistrées.");
       return data.result;
     } catch {

@@ -3,6 +3,7 @@ import { ArrowUpRight, CheckCheck, Plus, Sparkles } from "lucide-react";
 import { JobInput, Ticket, Contact, stages, kinds } from "@/lib/model";
 import {
   Button,
+  ProviderLabel,
   Comments,
   Field,
   JobSelect,
@@ -73,6 +74,7 @@ export function JobForm({ value }: { value: JobInput }) {
           </a>
         )}
         {f("description", "Description de l’offre", 5)}
+        {!j && <ProviderLabel task="Import" />}
         {!j && (
           <Button
             variant="outline"
@@ -145,6 +147,7 @@ export function JobForm({ value }: { value: JobInput }) {
                 Évaluer
               </Button>
             </div>
+            <ProviderLabel task="Évaluation" />
             {changed && <p>Enregistrez avant de poursuivre.</p>}
             {j.analysis && (
               <>
@@ -154,7 +157,7 @@ export function JobForm({ value }: { value: JobInput }) {
                 <p>
                   <b>À vérifier</b> · {j.analysis.cons.join(" · ")}
                 </p>
-                <small>{j.scoredBy}</small>
+                <small>Dernière évaluation · {j.scoredBy}</small>
               </>
             )}
           </section>

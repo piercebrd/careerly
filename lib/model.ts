@@ -64,7 +64,11 @@ export const searchSchema = z.object({
   id,
   roles: required,
   location: required,
-  country: z.string().regex(/^[a-z]{2}$/),
+  country: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .regex(/^[a-z]{2}$/),
   contract: text,
   remote: text,
   salary: text,
@@ -83,13 +87,29 @@ export const newSearch = (): Search => ({
   avoid: "",
   active: true,
 });
-const route = z.object({
+export const routeSchema = z.object({
   provider: z.enum(vendors),
-  model: z.string().regex(/^[\w.:-]{1,100}$/),
+  model: z
+    .string()
+    .trim()
+    .regex(/^[\w.:-]{1,100}$/),
 });
+export type ModelRoute = z.infer<typeof routeSchema>;
+export const routesSchema = z.record(z.enum(tasks), routeSchema);
+export function defaultRoute(task: Task, provider: Vendor): ModelRoute {
+  if (provider === "OpenAI") return { provider, model: "gpt-5.4-mini" };
+  const writing = ["CV", "Lettre", "Entretien"].includes(task);
+  return {
+    provider,
+    model: writing ? "claude-sonnet-5-5" : "claude-haiku-5-5",
+  };
+}
+export function sameRoute(a: ModelRoute, b: ModelRoute) {
+  return a.provider === b.provider && a.model === b.model;
+}
 export const settingsSchema = z.object({
   searches: z.array(searchSchema).min(1).max(5),
-  routes: z.record(z.enum(tasks), route),
+  routes: routesSchema,
   threshold: z.int().min(0).max(100),
   weights: z.tuple([
     z.int().min(1).max(10),
@@ -107,7 +127,7 @@ export const defaults = (): Settings =>
   settingsSchema.parse({
     searches: [newSearch()],
     routes: Object.fromEntries(
-      tasks.map((t) => [t, { provider: "OpenAI", model: "gpt-4.1-mini" }]),
+      tasks.map((t) => [t, defaultRoute(t, "OpenAI")]),
     ),
     threshold: 75,
     weights: [5, 3, 2],
@@ -218,6 +238,7 @@ export type State = {
   digests: Digest[];
   usage: (Stamp & {
     task: Task;
+    provider?: Vendor;
     model: string;
     input: number;
     output: number;
@@ -261,6 +282,7 @@ export const command = z.discriminatedUnion("type", [
     value: settingsSchema,
     rev: z.int(),
   }),
+  z.object({ type: z.literal("routes"), value: routesSchema, rev: z.int() }),
   z.object({ type: z.literal("ticket"), value: ticketSchema }),
   z.object({ type: z.literal("contact"), value: contactSchema }),
   z.object({ type: z.literal("document"), value: docSchema }),
@@ -278,6 +300,20 @@ export const command = z.discriminatedUnion("type", [
   z.object({ type: z.literal("parseJob"), text: long.min(1) }),
 ]);
 export type Command = z.infer<typeof command>;
+export function taskFor(c: Command): Task | undefined {
+  switch (c.type) {
+    case "score":
+    case "discover":
+      return "Évaluation";
+    case "digest":
+      return "Veille";
+    case "generate":
+      return c.value.kind;
+    case "extract":
+    case "parseJob":
+      return "Import";
+  }
+}
 export type Result = {
   message?: string;
   draft?: string;

@@ -10,6 +10,7 @@ import {
 } from "lucide-react";
 import {
   Command,
+  Task,
   View,
   Result,
   Job,
@@ -137,6 +138,7 @@ export function Field({
   rows,
   placeholder,
   type = "text",
+  disabled = false,
   required = false,
 }: {
   label: string;
@@ -146,9 +148,11 @@ export function Field({
   rows?: number;
   placeholder?: string;
   type?: string;
+  disabled?: boolean;
   required?: boolean;
 }) {
   const props = {
+    disabled,
     value,
     required,
     placeholder,
@@ -164,7 +168,9 @@ export function Field({
       {choices ? (
         <select {...props}>
           {choices.map((x) => (
-            <option key={x}>{x}</option>
+            <option key={x} value={x}>
+              {x}
+            </option>
           ))}
         </select>
       ) : rows ? (
@@ -173,6 +179,21 @@ export function Field({
         <input {...props} type={type} />
       )}
     </label>
+  );
+}
+export function ProviderLabel({ task }: { task: Task }) {
+  const { state, keys } = useSpace();
+  const { provider, model } = state.settings.routes[task];
+  const key = keys[provider];
+  return (
+    <small>
+      Fournisseur · <b>{provider}</b> · {model} ·{" "}
+      {key.personal
+        ? "Clé personnelle"
+        : key.shared
+          ? "Clé partagée"
+          : "Sans clé"}
+    </small>
   );
 }
 export function JobSelect({

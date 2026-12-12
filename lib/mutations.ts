@@ -91,6 +91,12 @@ export function apply(s: State, c: Command, actor: string, members: string[]) {
       s.profileRev++;
       log("Profil modifié");
       break;
+    case "routes":
+      check(c.rev, s.settingsRev);
+      s.settings.routes = c.value;
+      s.settingsRev++;
+      log("Modèles IA modifiés");
+      break;
     case "settings":
       check(c.rev, s.settingsRev);
       s.settings = c.value;

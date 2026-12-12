@@ -6,6 +6,8 @@ import { createAnthropic } from "@ai-sdk/anthropic";
 import { z } from "zod";
 import {
   Job,
+  ModelRoute,
+  sameRoute,
   Problem,
   State,
   Task,
@@ -18,6 +20,26 @@ import {
 } from "./model";
 import { getKey, mutate } from "./store";
 import { lookup } from "./mutations";
+export function verifyRoute(s: State, task: Task, expected?: ModelRoute) {
+  const saved = s.settings.routes[task];
+  if (!expected || !sameRoute(saved, expected)) {
+    throw new Problem(
+      "Le modèle de la tâche « " +
+        task +
+        " » a changé. Actualisez la page avant de réessayer.",
+    );
+  }
+  if (
+    (saved.provider === "OpenAI" && /^claude-/i.test(saved.model)) ||
+    (saved.provider === "Anthropic" && /^(gpt-|o[134]($|-))/i.test(saved.model))
+  ) {
+    throw new Problem(
+      "Le modèle ne correspond pas au fournisseur choisi pour « " +
+        task +
+        " ». Vérifiez les réglages.",
+    );
+  }
+}
 export async function ask(
   s: State,
   actor: string,
@@ -25,7 +47,9 @@ export async function ask(
   prompt: string,
   data: unknown,
 ) {
-  const { provider, model } = s.settings.routes[task],
+  const selected = s.settings.routes[task];
+  verifyRoute(s, task, selected);
+  const { provider, model } = selected,
     apiKey = (await getKey(actor, provider))?.trim();
   if (!apiKey)
     throw new Problem(
@@ -33,12 +57,14 @@ export async function ask(
     );
   const at = new Date().toISOString();
   await mutate((current) => {
+    verifyRoute(current, task, selected);
     if (monthCount(current).length >= current.settings.limit)
       throw new Problem("Plafond mensuel atteint.");
     current.usage.unshift({
       at,
       actor,
       task,
+      provider,
       model,
       input: 0,
       output: 0,

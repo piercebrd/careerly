@@ -1,6 +1,6 @@
-import { ask, rank, score } from "./ai";
+import { ask, rank, score, verifyRoute } from "./ai";
 import { add, lookup } from "./mutations";
-import { State, Problem, today, Job, monthCount } from "./model";
+import { ModelRoute, State, Problem, today, Job, monthCount } from "./model";
 import { collect, news } from "./sources";
 import { getKey, loadState, members, mutate } from "./store";
 const now = () => new Date().toISOString();
@@ -46,9 +46,14 @@ export async function discover(s: State, actor: string) {
           : "Aucune source."),
   };
 }
-export async function batch(ids: string[], actor: string) {
+export async function batch(
+  ids: string[],
+  actor: string,
+  expected?: ModelRoute,
+) {
   const { payload: s } = await loadState();
   if (!ids.length) return "";
+  if (expected) verifyRoute(s, "Évaluation", expected);
   if (!(await getKey(actor, s.settings.routes["Évaluation"].provider)))
     return "Évaluation en attente de clé API.";
   let n = 0;

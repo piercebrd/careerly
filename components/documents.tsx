@@ -12,6 +12,7 @@ import { heading, template, manualPrompt } from "@/lib/documents";
 import {
   AddJob,
   Button,
+  ProviderLabel,
   Comments,
   date,
   Empty,
@@ -191,7 +192,7 @@ export function Studio({ value, doc }: { value: Options; doc?: Doc }) {
       <div className="between wrap">
         <p>
           Vérifiez les faits et la langue avant envoi. L’IA utilise l’offre et
-          le profil.
+          le profil. <ProviderLabel task={o.kind} />
         </p>
         <Button
           variant="outline"
@@ -344,6 +345,7 @@ export function CareerProfile() {
             seront conservés. L’extraction IA transmet le texte au fournisseur
             choisi.
           </p>
+          <ProviderLabel task="Import" />
           <input
             type="file"
             accept=".pdf,.docx"

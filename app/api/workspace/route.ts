@@ -1,4 +1,4 @@
-import { command, Result } from "@/lib/model";
+import { command, Result, routeSchema, taskFor } from "@/lib/model";
 import {
   identity,
   members,
@@ -9,7 +9,7 @@ import {
   unchanged,
 } from "@/lib/store";
 import { apply, lookup } from "@/lib/mutations";
-import { extract, generate, score } from "@/lib/ai";
+import { extract, generate, score, verifyRoute } from "@/lib/ai";
 import { batch, digest, discover } from "@/lib/automation";
 import { body, origin, fail, reply } from "@/lib/http";
 export const maxDuration = 120;
@@ -30,8 +30,12 @@ export async function POST(req: Request) {
     origin(req);
     const me = await identity();
     if (!me) return reply({ login: true }, 401);
-    const c = command.parse(await body(req));
+    const raw = await body(req);
+    const c = command.parse(raw);
     const { payload: s } = await loadState();
+    const task = taskFor(c);
+    if (task)
+      verifyRoute(s, task, routeSchema.optional().parse(raw.expectedRoute));
     let result: Result = {};
     switch (c.type) {
       case "key":
@@ -49,7 +53,12 @@ export async function POST(req: Request) {
         break;
       case "discover": {
         const d = await discover(s, me);
-        result = { message: d.message + " " + (await batch(d.ids, me)) };
+        result = {
+          message:
+            d.message +
+            " " +
+            (await batch(d.ids, me, s.settings.routes.Évaluation)),
+        };
         break;
       }
       case "digest":

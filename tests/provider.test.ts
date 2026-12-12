@@ -125,3 +125,51 @@ function initialWithJob() {
     jobs: [{ ...state.jobs[0], analysis: undefined }],
   };
 }
+it("sends an Anthropic evaluation only to Anthropic with the saved model", async () => {
+  const expected = {
+    provider: "Anthropic" as const,
+    model: "claude-haiku-5-5",
+  };
+  state.settings.routes.Évaluation = expected;
+  const analysis = { score: 81, pros: ["Formation"], cons: ["Disponibilité"] };
+  const fetchAI = vi.fn<(url: string, init: RequestInit) => Promise<Response>>(
+    async () =>
+      Response.json({
+        id: "msg_test",
+        type: "message",
+        role: "assistant",
+        model: expected.model,
+        content: [{ type: "text", text: JSON.stringify(analysis) }],
+        stop_reason: "end_turn",
+        stop_sequence: null,
+        usage: { input_tokens: 100, output_tokens: 55 },
+      }),
+  );
+  vi.stubGlobal("fetch", fetchAI);
+  await score(state, actor, state.jobs[0]);
+  expect(fetchAI).toHaveBeenCalledTimes(1);
+  const [url, init] = fetchAI.mock.calls[0];
+  expect(new URL(url).hostname).toBe("api.anthropic.com");
+  expect(JSON.parse(String(init.body)).model).toBe(expected.model);
+  expect(state.usage[0]).toMatchObject({ ...expected, failed: false });
+  expect(state.jobs[0].analysis).toEqual(analysis);
+});
+it("blocks stale selections and provider/model mismatches before making any calls", async () => {
+  const old = structuredClone(state);
+  const network = vi.fn();
+  vi.stubGlobal("fetch", network);
+  state.settings.routes.Évaluation = {
+    provider: "Anthropic",
+    model: "claude-haiku-5-5",
+  };
+  await expect(score(old, actor, old.jobs[0])).rejects.toThrow("Actualisez");
+  state.settings.routes.Évaluation = {
+    provider: "OpenAI",
+    model: "claude-haiku-5-5",
+  };
+  await expect(score(state, actor, state.jobs[0])).rejects.toThrow(
+    "ne correspond pas",
+  );
+  expect(network).not.toHaveBeenCalled();
+  expect(state.usage).toHaveLength(0);
+});
