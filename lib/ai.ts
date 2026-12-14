@@ -164,7 +164,12 @@ export async function extract(
     ),
   };
 }
-export function rank(j: Job, search: Search, skills: string, w: number[]) {
+export function rank(
+  j: Pick<Job, "title" | "description" | "location">,
+  search: Search,
+  skills: string,
+  w: number[],
+) {
   const corpus = canonical(j.title + " " + j.description),
     match = (x: string) => corpus.includes(canonical(x));
   const overlap = (v: string) => {
@@ -190,7 +195,7 @@ export async function score(s: State, actor: string, j: Job) {
       s,
       actor,
       "Évaluation",
-      'Évalue selon le meilleur profil de recherche actif et les critères. Pondérations = métier, compétences, conditions. JSON seul {"score": entier de 0 à 100,"pros":["..."],"cons":["..."]}, 1 à 4 points de chaque, en français.',
+      'Compare les exigences de cette offre aux preuves du CV et à la recherche active la plus adaptée. Vérifie le métier, les compétences, les années d’expérience, le contrat, le lieu et les exclusions. Un intitulé seul ne suffit pas. Signale les prérequis absents et les informations incertaines, notamment si l’annonce est tronquée. Pondérations = métier, compétences, conditions. JSON seul {"score": entier de 0 à 100,"pros":["..."],"cons":["..."]}, 1 à 4 points de chaque, en français.',
       {
         searches: settings.searches.filter((x) => x.active),
         weights: settings.weights,
@@ -199,16 +204,24 @@ export async function score(s: State, actor: string, j: Job) {
       },
     ),
   );
+  const at = new Date().toISOString();
   await mutate((current) => {
+    if (
+      current.profileRev !== s.profileRev ||
+      current.settingsRev !== s.settingsRev
+    )
+      throw new Problem("Profil ou critères modifiés pendant l’analyse.");
     const job = lookup(current, j.id);
     if (job.rev !== j.rev)
       throw new Problem("Offre modifiée pendant l’analyse.");
     job.analysis = result;
+    job.analysisProfileRev = s.profileRev;
+    job.analysisSettingsRev = s.settingsRev;
     job.scoredBy = settings.routes["Évaluation"].model;
     job.rev++;
     current.events.unshift({
       actor,
-      at: new Date().toISOString(),
+      at,
       title: "Évaluation · " + job.company + " · " + result.score + " %",
       ref: j.id,
     });

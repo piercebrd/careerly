@@ -181,6 +181,8 @@ export type Job = JobInput &
     reviewedBy?: string;
     analysis?: z.infer<typeof scoreSchema>;
     scoredBy?: string;
+    analysisProfileRev?: number;
+    analysisSettingsRev?: number;
   };
 export const ticketSchema = entity.extend({
   title: required,
@@ -217,6 +219,8 @@ export const docSchema = options.extend({ body: long.min(1) });
 export type Doc = z.infer<typeof docSchema> &
   Stamp & { id: string; version: number };
 export type Digest = Stamp & {
+  matches?: { title: string; url: string; score: number; reason: string }[];
+  coverage?: string;
   body: string;
   links: { title: string; url: string }[];
 };

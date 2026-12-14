@@ -260,6 +260,17 @@ export function Settings() {
           ))}
         </div>
         <p>Sources configurées · {sources.join(", ")}</p>
+        <p>
+          {sources.includes("Tavily")
+            ? "La veille quotidienne recherche les annonces publiques sur LinkedIn, Welcome to the Jungle, Indeed et les sites employeurs via Tavily."
+            : "Ajoutez TAVILY_API_KEY sur le serveur pour inclure LinkedIn, Welcome to the Jungle, Indeed et les sites employeurs dans la veille quotidienne."}{" "}
+          Adzuna reste réservé aux recherches manuelles.
+        </p>
+        <p>
+          Chaque matin, jusqu’à cinq nouvelles offres correspondant au profil
+          enregistré et au seuil choisi apparaissent dans Veille. Sans
+          évaluation IA, le score est une estimation locale.
+        </p>
         <label className="toggle">
           <input
             type="checkbox"

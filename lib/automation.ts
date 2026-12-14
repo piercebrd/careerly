@@ -1,30 +1,45 @@
+import { matcher, dailyCandidates, recommendations } from "./matching";
 import { ask, rank, score, verifyRoute } from "./ai";
 import { add, lookup } from "./mutations";
 import { ModelRoute, State, Problem, today, Job, monthCount } from "./model";
 import { collect, news } from "./sources";
 import { getKey, loadState, members, mutate } from "./store";
 const now = () => new Date().toISOString();
-export async function discover(s: State, actor: string) {
+export async function discover(s: State, actor: string, scheduled = false) {
   const searches = s.settings.searches.filter((x) => x.active);
   if (!searches.length)
     throw new Problem("Activez une recherche dans Réglages.");
-  const { jobs, errors, total } = await collect(searches);
-  const priority = (j: Job) =>
-    Math.max(
-      ...searches.map((x) => rank(j, x, s.profile.skills, s.settings.weights)),
-    );
+  const { jobs, errors, total } = await collect(searches, scheduled);
+  const match = matcher(s);
+  const stamp = { actor, at: now() };
+  const ranked = jobs
+    .map((job) => ({
+      job,
+      priority: scheduled
+        ? (match(job)?.score ?? 0)
+        : Math.max(
+            ...searches.map((x) =>
+              rank(job, x, s.profile.skills, s.settings.weights),
+            ),
+          ),
+    }))
+    .filter((x) => !scheduled || x.priority > 0)
+    .sort((a, b) => b.priority - a.priority);
   let count = 0;
   await mutate((current) => {
+    if (
+      scheduled &&
+      (current.profileRev !== s.profileRev ||
+        current.settingsRev !== s.settingsRev)
+    )
+      throw new Problem("Profil ou critères modifiés pendant la recherche.");
     count = 0;
-    for (const j of jobs
-      .map((j) => ({ ...j, created: now(), at: now(), addedBy: actor, actor }))
-      .sort((a, b) => priority(b) - priority(a))) {
-      if (add(current, j, { actor, at: now() })) count++;
+    for (const { job } of ranked) {
+      if (add(current, job, stamp)) count++;
       if (count >= 20) break;
     }
     current.events.unshift({
-      actor,
-      at: now(),
+      ...stamp,
       title:
         "Recherche · " +
         count +
@@ -32,8 +47,7 @@ export async function discover(s: State, actor: string) {
         (errors.length ? " · Indisponible : " + errors.join(", ") : ""),
     });
   });
-  const { payload } = await loadState();
-  const ids = shortlist(payload);
+  const ids = scheduled ? [] : shortlist((await loadState()).payload);
   return {
     ids,
     message:
@@ -139,7 +153,11 @@ export function summarize(jobs: Job[]) {
         .join(" / ") || "Non renseignés"),
   ].join("\n\n");
 }
-export async function digest(s: State, actor: string) {
+export async function digest(
+  s: State,
+  actor: string,
+  dailyReport?: { date: string; coverage: string },
+) {
   const q = s.settings.searches
     .filter((x) => x.active)
     .map((x) => x.roles + " " + x.location)
@@ -177,42 +195,81 @@ export async function digest(s: State, actor: string) {
       warning += " Synthèse IA indisponible.";
     }
   }
+  const at = now();
   await mutate((c) => {
     c.digests.unshift({
+      ...(dailyReport && {
+        matches: recommendations(c, dailyReport.date),
+        coverage: dailyReport.coverage,
+      }),
       actor,
-      at: now(),
+      at,
       body,
       links: articles.map(({ title, url }) => ({ title, url })),
     });
     c.digests = c.digests.slice(0, 60);
     c.events.unshift({
       actor,
-      at: now(),
+      at,
       title: "Veille actualisée." + warning,
     });
   });
   return "Veille actualisée." + warning;
 }
 export async function daily(
-  step: (name: string, run: () => Promise<void>) => Promise<unknown> = async (
-    _,
-    fn,
-  ) => fn(),
+  step: (
+    name: string,
+    run: () => Promise<void | string>,
+  ) => Promise<unknown> = async (_, fn) => fn(),
 ) {
   const { payload: s } = await loadState(),
     actor = "Careerly",
     date = today();
   if (!s.settings.automation || s.lastRun === date) return;
-  await step("collecte", async () => {
-    if (s.settings.searches.some((x) => x.active)) await discover(s, actor);
-  });
-  await step("tri", async () => {
-    const { payload } = await loadState();
-    await batch(shortlist(payload), actor);
-  });
-  await step("veille", async () => {
-    await digest((await loadState()).payload, actor);
-  });
+  const reportForToday = (state: State) =>
+    state.digests.find(
+      (d) => d.actor === actor && d.matches && today(new Date(d.at)) === date,
+    );
+  // A failed email can be retried without another search or another AI bill.
+  if (!reportForToday(s)) {
+    const coverage = await step("collecte", async () => {
+      if (!s.settings.searches.some((x) => x.active))
+        return "Aucune recherche active.";
+      const p = s.profile;
+      if (
+        ![
+          p.title,
+          p.skills,
+          p.summary,
+          p.projects,
+          p.experience,
+          p.education,
+        ].some((x) => x.trim())
+      )
+        return "Enregistrez votre CV dans Profil pour recevoir des offres.";
+      const result = await discover(s, actor, true);
+      return (
+        result.message +
+        (process.env.TAVILY_API_KEY
+          ? ""
+          : " Recherche multisite désactivée (clé Tavily absente).")
+      );
+    });
+    await step("tri", async () => {
+      const { payload } = await loadState();
+      const ids = dailyCandidates(payload, date)
+        .filter((x) => !x.job.analysis)
+        .slice(0, 5)
+        .map((x) => x.job.id);
+      await batch(ids, actor);
+    });
+    await step("veille", async () => {
+      await digest((await loadState()).payload, actor, {
+        date,
+        coverage: typeof coverage === "string" ? coverage : "",
+      });
+    });
+  }
   await step("notification", async () => {
     const { payload } = await loadState();
     const due = payload.tickets.filter((t) => !t.done && t.due <= date);
@@ -221,6 +278,9 @@ export async function daily(
       process.env.RESEND_API_KEY &&
       process.env.RESEND_FROM
     ) {
+      const report = reportForToday(payload);
+      if (!report) throw new Error("Rapport quotidien introuvable.");
+      const matches = report.matches || [];
       const r = await fetch("https://api.resend.com/emails", {
         method: "POST",
         headers: {
@@ -233,8 +293,24 @@ export async function daily(
           to: members(),
           subject: "Careerly · Votre veille du " + date,
           text: [
-            payload.digests[0]?.body,
-            ...payload.digests[0].links.map((x) => x.url),
+            "Nouvelles offres pour votre profil",
+            report.coverage,
+            ...(matches.length
+              ? matches.map(
+                  (m) =>
+                    m.score +
+                    " % · " +
+                    m.title +
+                    "\n" +
+                    m.reason +
+                    "\n" +
+                    m.url,
+                )
+              : [
+                  "Aucune nouvelle offre ne répond aux critères et au seuil choisi.",
+                ]),
+            report.body,
+            ...report.links.map((x) => x.url),
             ...due.map((t) => t.due + " · " + t.title + " · " + t.owner),
             process.env.APP_URL,
           ].join("\n\n"),
