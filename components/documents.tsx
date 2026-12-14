@@ -1,3 +1,4 @@
+import { readCv } from "@/lib/cv";
 import { useState } from "react";
 import {
   ArrowUpRight,
@@ -306,6 +307,15 @@ export function CareerProfile() {
     [rev, version] = useState(state.profileRev),
     [text, raw] = useState(""),
     [loading, wait] = useState(false);
+  function fill(fields: Partial<Profile>) {
+    const values = Object.entries(fields).filter(([, value]) => value.trim());
+    if (!values.length) {
+      notify("Aucun champ reconnu. Vérifiez le texte ou utilisez l’IA.");
+      return;
+    }
+    set((current) => ({ ...current, ...Object.fromEntries(values) }));
+    notify("Vérifiez les champs puis cliquez sur « Enregistrer le profil ».");
+  }
   async function upload(file: File) {
     const data = new FormData();
     data.append("file", file);
@@ -313,8 +323,10 @@ export function CareerProfile() {
     try {
       const r = await fetch("/api/import", { method: "POST", body: data });
       const v = await r.json();
-      if (v.text) raw(v.text);
-      else notify(v.error || "Import impossible.");
+      if (v.text) {
+        raw(v.text);
+        fill(readCv(v.text));
+      } else notify(v.error || "Import impossible.");
     } catch {
       notify("Import impossible.");
     } finally {
@@ -328,7 +340,7 @@ export function CareerProfile() {
         sub="Ces informations servent de base aux documents et aux évaluations."
       >
         <Button
-          disabled={busy}
+          disabled={busy || loading}
           onClick={async () => {
             if (await send({ type: "profile", value: p, rev }))
               version(rev + 1);
@@ -341,16 +353,18 @@ export function CareerProfile() {
         <summary>Importer un CV · PDF ou DOCX</summary>
         <div className="stack mt-4">
           <p>
-            Fichier texte de 4 Mo maximum. Seuls les champs que vous enregistrez
-            seront conservés. L’extraction IA transmet le texte au fournisseur
-            choisi.
+            PDF texte ou DOCX de 4 Mo maximum. Les champs reconnus sont
+            préremplis sans IA. Vérifiez-les puis cliquez sur « Enregistrer le
+            profil ». L’extraction IA transmet le texte au fournisseur choisi.
           </p>
           <ProviderLabel task="Import" />
           <input
             type="file"
             accept=".pdf,.docx"
+            disabled={loading || busy}
             onChange={(e) => {
               if (e.target.files?.[0]) upload(e.target.files[0]);
+              e.target.value = "";
             }}
           />
           <Field label="Texte à vérifier" rows={6} value={text} on={raw} />
@@ -358,15 +372,7 @@ export function CareerProfile() {
             disabled={busy || loading || !text}
             onClick={async () => {
               const r = await send({ type: "extract", text });
-              if (r?.profile) {
-                set({
-                  ...p,
-                  ...Object.fromEntries(
-                    Object.entries(r.profile).filter(([, v]) => v),
-                  ),
-                });
-                notify("Vérifiez les champs avant d’enregistrer.");
-              }
+              if (r?.profile) fill(r.profile);
             }}
           >
             <Sparkles />
@@ -380,6 +386,7 @@ export function CareerProfile() {
             key={k}
             label={profileLabels[k]}
             rows={i >= 5 ? 5 : undefined}
+            disabled={loading || busy}
             value={p[k]}
             on={(x) => set({ ...p, [k]: x })}
           />

@@ -14,8 +14,24 @@ export async function POST(req: Request) {
     const b = Buffer.from(await file.arrayBuffer());
     let text = "";
     if (b.subarray(0, 5).toString() === "%PDF-") {
-      const { extractText } = await import("unpdf");
-      text = (await extractText(new Uint8Array(b), { mergePages: true })).text;
+      const { extractTextItems } = await import("unpdf");
+      const { items } = await extractTextItems(new Uint8Array(b));
+      // Some PDF writers move the baseline without marking a line break.
+      text = items
+        .map((page) =>
+          page
+            .map((item, index) => {
+              const previous = page[index - 1];
+              const newline =
+                previous &&
+                (previous.hasEOL ||
+                  Math.abs(previous.y - item.y) >
+                    Math.max(2, item.fontSize * 0.6));
+              return (newline ? "\n" : "") + item.str;
+            })
+            .join(""),
+        )
+        .join("\n");
     } else if (
       b.subarray(0, 2).toString() === "PK" &&
       file.name.toLowerCase().endsWith(".docx")

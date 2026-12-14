@@ -1,6 +1,7 @@
 import { z } from "zod";
 import Parser from "rss-parser";
 import { canonical, emptyJob, jobSchema, JobInput, Search, url } from "./model";
+import { boards, posting, searchParams } from "./job-search";
 import { sources } from "./store";
 const env = process.env;
 const list = (s?: string) =>
@@ -45,7 +46,7 @@ const str = z
   .transform((x) => x || "");
 const location = z.object({ name: str }).nullish();
 const array = <T extends z.ZodType>(item: T) => z.array(item).catch([]);
-export async function collect(searches: Search[]) {
+export async function collect(searches: Search[], daily = false) {
   const jobs: JobInput[] = [],
     errors = new Set<string>(),
     runs: Promise<void>[] = [];
@@ -92,6 +93,29 @@ export async function collect(searches: Search[]) {
     jobs.push(v.data);
   }
   const enabled = sources();
+  if (daily && env.TAVILY_API_KEY) {
+    for (const search of searches) {
+      for (const board of boards) {
+        run(board.source, async () => {
+          const data = await tavily(searchParams(search, board.domains));
+          for (const raw of z
+            .object({ results: z.array(z.unknown()) })
+            .parse(data).results) {
+            const j = posting(raw, board);
+            if (j)
+              offer(
+                board.source,
+                j.title,
+                j.company,
+                j.location,
+                j.description,
+                j.url,
+              );
+          }
+        });
+      }
+    }
+  }
   let token: Promise<string> | undefined;
   function ftToken() {
     return (token ??= read(
@@ -111,7 +135,7 @@ export async function collect(searches: Search[]) {
   }
   for (const s of searches)
     for (const role of terms(s)) {
-      if (enabled.includes("Adzuna"))
+      if (!daily && enabled.includes("Adzuna"))
         run("Adzuna", async () => {
           const data = await read(
             query(
@@ -305,20 +329,23 @@ export async function collect(searches: Search[]) {
   await Promise.all(runs);
   return { jobs, errors: [...errors], total: runs.length };
 }
-export async function news(q: string) {
-  if (!env.TAVILY_API_KEY) return [];
-  const data = await read("https://api.tavily.com/search", {
+function tavily(params: Record<string, unknown>) {
+  return read("https://api.tavily.com/search", {
     method: "POST",
     headers: {
       Authorization: "Bearer " + env.TAVILY_API_KEY,
       "Content-Type": "application/json",
     },
-    body: JSON.stringify({
-      query: q.slice(0, 390),
-      max_results: 4,
-      topic: "news",
-      time_range: "week",
-    }),
+    body: JSON.stringify(params),
+  });
+}
+export async function news(q: string) {
+  if (!env.TAVILY_API_KEY) return [];
+  const data = await tavily({
+    query: q.slice(0, 390),
+    max_results: 4,
+    topic: "news",
+    time_range: "week",
   });
   return z
     .object({ results: array(z.object({ title: str, url, content: str })) })

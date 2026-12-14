@@ -121,3 +121,98 @@ test("drag and drop changes the stage and records an actor", async ({
     "Camille · À étudier → Prête à envoyer · Novalys",
   );
 });
+
+test("CV upload fills the profile without AI and saves reviewed fields", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const profile = page.locator("nav").getByText("Profil", { exact: true });
+  await profile.click();
+  const pdf = await page.request.post("/api/pdf", {
+    headers: { origin: new URL(page.url()).origin },
+    data: {
+      kind: "CV",
+      job: crypto.randomUUID(),
+      language: "Français",
+      tone: "Direct",
+      length: "Court",
+      persona: "Test",
+      recipient: "",
+      layout: "ATS",
+      body: "Alex Martin\nAnalyste\nalex@example.org • 06 12 34 56 78 • Lille\nCOMPÉTENCES\nSQL et Python",
+    },
+  });
+  expect(pdf.ok()).toBeTruthy();
+  await page.getByLabel("Projets").fill("Projet à conserver");
+  await page.getByText("Importer un CV", { exact: false }).click();
+  await page.locator('input[type="file"]').setInputFiles({
+    name: "test.pdf",
+    mimeType: "application/pdf",
+    buffer: await pdf.body(),
+  });
+  await expect(page.getByLabel("Texte à vérifier")).toHaveValue(/Alex Martin/);
+  await expect(page.getByLabel("Nom complet")).toHaveValue("Alex Martin");
+  await expect(page.getByLabel("Ville")).toHaveValue("Lille");
+  await expect(page.getByRole("textbox", { name: "Compétences" })).toHaveValue(
+    "SQL et Python",
+  );
+  await page.getByLabel("Titre professionnel").fill("Analyste senior");
+  await page.getByRole("button", { name: "Enregistrer le profil" }).click();
+  await expect(page.getByRole("status")).toHaveText(
+    "Modifications enregistrées.",
+  );
+  await page.reload();
+  await profile.click();
+  await expect(page.getByLabel("Titre professionnel")).toHaveValue(
+    "Analyste senior",
+  );
+  await expect(page.getByLabel("E-mail", { exact: true })).toHaveValue(
+    "alex@example.org",
+  );
+  await expect(page.getByLabel("Projets")).toHaveValue("Projet à conserver");
+});
+
+test("Veille displays daily CV matches separately from news and older reports", async ({
+  page,
+}) => {
+  await page.route("**/api/workspace", async (route) => {
+    const response = await route.fetch();
+    if (response.status() !== 200) return route.fulfill({ response });
+    const view = await response.json();
+    view.state.digests = [
+      {
+        actor: "Careerly",
+        at: "2026-12-12T07:00:00Z",
+        body: "Marché du jour",
+        links: [{ title: "Actualités", url: "https://example.test/news" }],
+        coverage: "1 offre ajoutée",
+        matches: [
+          {
+            title: "Analyste · Entreprise · LinkedIn",
+            score: 89,
+            reason: "Estimation locale · Python",
+            url: "https://example.test/job",
+          },
+        ],
+      },
+      {
+        actor: "Careerly",
+        at: "2026-12-11T07:00:00Z",
+        body: "Synthèse précédente",
+        links: [],
+      },
+    ];
+    await route.fulfill({ response, json: view });
+  });
+  await page.goto("/");
+  await page.locator("nav").getByText("Veille").click();
+  await expect(
+    page.getByRole("link", { name: /89 % · Analyste/ }),
+  ).toHaveAttribute("href", "https://example.test/job");
+  await expect(page.getByText("Estimation locale · Python")).toBeVisible();
+  await expect(page.getByRole("link", { name: /Actualités/ })).toHaveAttribute(
+    "href",
+    "https://example.test/news",
+  );
+  await expect(page.getByText("Synthèse précédente")).toBeVisible();
+});

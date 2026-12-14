@@ -433,6 +433,31 @@ export function Insights() {
           <h2>
             {date(d.at)} · {person(d.actor)}
           </h2>
+          {d.matches && (
+            <div className="stack row">
+              <h3>Nouvelles offres pour votre profil</h3>
+              <p>{d.coverage}</p>
+              {d.matches.length === 0 && (
+                <p>
+                  Aucune nouvelle offre ne répond aux critères et au seuil
+                  choisi.
+                </p>
+              )}
+              {d.matches.map((m) => (
+                <div key={m.url}>
+                  <a
+                    href={m.url}
+                    className="link"
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    {m.score} % · {m.title}
+                  </a>
+                  <p>{m.reason}</p>
+                </div>
+              ))}
+            </div>
+          )}
           <p className="prose">{d.body}</p>
           {d.links.map((x, i) => (
             <a
