@@ -2,7 +2,8 @@ import type { Options, Profile } from "./model";
 export const heading = (line: string) =>
   line.length < 65 && /\p{Lu}/u.test(line) && line === line.toUpperCase();
 
-// Intitulés de section standards, reconnus par les logiciels de tri (ATS).
+// Intitulés de section standards, reconnus par les logiciels de tri (ATS) :
+// voir aussi la consigne « cv » plus bas.
 const sections = {
   English: [
     "PROFILE",
