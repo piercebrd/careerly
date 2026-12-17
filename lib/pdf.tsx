@@ -29,7 +29,9 @@ export async function renderPdf({
         {body.split("\n").map((raw, i) => {
           const line = raw
             .replace(/[\u202f\u00a0]/g, " ")
-            .replace(/[^\u0000-\u00ffŒœ€‘’“”•–—…]/g, "");
+            // Aucun tiret cadratin dans un document envoyé.
+            .replace(/\s*—\s*/g, " - ")
+            .replace(/[^\u0000-\u00ffŒœ€‘’“”•–…]/g, "");
           const first = !i && kind === "CV",
             head = heading(line) || first;
           return (
