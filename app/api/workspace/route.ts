@@ -12,6 +12,7 @@ import { apply, lookup } from "@/lib/mutations";
 import { extract, generate, score, verifyRoute } from "@/lib/ai";
 import { batch, digest, discover } from "@/lib/automation";
 import { body, origin, fail, reply } from "@/lib/http";
+import { sendTicketAlert } from "@/lib/notify";
 export const maxDuration = 120;
 export async function GET(req: Request) {
   try {
@@ -66,6 +67,7 @@ export async function POST(req: Request) {
         break;
       default:
         await mutate((state) => apply(state, c, me, members()));
+        await sendTicketAlert(s, c, me);
     }
     return reply({ view: await snapshot(me), result });
   } catch (e) {
