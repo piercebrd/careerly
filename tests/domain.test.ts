@@ -174,3 +174,50 @@ it("imports only relevant jobs and tolerates a broken source", async () => {
     vi.unstubAllGlobals();
   }
 });
+it("reads the Adzuna employer and place from display_name", async () => {
+  const { collect } = await import("../lib/sources");
+  for (const key of ["ADZUNA_APP_ID", "ADZUNA_APP_KEY"])
+    vi.stubEnv(key, "fixture");
+  const result = (company: unknown, location: unknown, id: number) => ({
+    title: "Ingénieur d'application F/H",
+    company,
+    location,
+    description: "Ingénieur d'application biomédical, CDI à Paris.",
+    redirect_url: "https://www.adzuna.fr/details/" + id,
+  });
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string) =>
+      url.startsWith("https://api.adzuna.com/")
+        ? Response.json({
+            results: [
+              result(
+                { __CLASS__: "Company", display_name: "BOW MEDICAL" },
+                {
+                  __CLASS__: "Location",
+                  display_name: "Paris, Ile-de-France",
+                  area: ["France", "Ile-de-France", "Paris"],
+                },
+                5993406221,
+              ),
+              result(
+                { display_name: "Autre" },
+                { area: ["France", "Ile-de-France", "Paris"] },
+                2,
+              ),
+            ],
+          })
+        : new Response(null, { status: 503 }),
+    ),
+  );
+  try {
+    const { jobs } = await collect(initial().settings.searches);
+    expect(jobs.map((j) => [j.company, j.location])).toEqual([
+      ["BOW MEDICAL", "Paris, Ile-de-France"],
+      ["Autre", "Paris"],
+    ]);
+  } finally {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+  }
+});
