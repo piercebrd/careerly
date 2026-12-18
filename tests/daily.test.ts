@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { initial, type State, today, emptyJob } from "../lib/model";
+import { initial, type State, today, emptyJob, newSearch } from "../lib/model";
 import { daily } from "../lib/automation";
 import { matcher, recommendations } from "../lib/matching";
 
@@ -160,4 +160,75 @@ it("reuses the daily report when retrying a failed notification", async () => {
   expect(queries).toHaveLength(5);
   expect(state.digests).toHaveLength(1);
   expect(sent).toContain("python");
+});
+it("keeps only Paris postings under the pay cap and drops excluded titles", async () => {
+  const { eligible, publishedPay, salaryCap } = await import("../lib/matching");
+  const search = { ...newSearch(), roles: "Data Analyst" };
+  const job = {
+    ...emptyJob(),
+    title: "Data Analyst",
+    location: "Paris 8e",
+    description: "CDI",
+  };
+  expect(salaryCap("60k")).toBe(60000);
+  expect(salaryCap("60 000 €")).toBe(60000);
+  expect(eligible(job, search)).toBe(true);
+  // Location
+  expect(eligible({ ...job, location: "Lyon" }, search)).toBe(false);
+  expect(eligible({ ...job, location: "Île-de-France" }, search)).toBe(false);
+  expect(eligible({ ...job, location: "" }, search)).toBe(false);
+  expect(
+    eligible(
+      { ...job, location: "", description: "Poste basé à Paris" },
+      search,
+    ),
+  ).toBe(true);
+  // Pay
+  expect(eligible({ ...job, salary: "65–75 k€" }, search)).toBe(false);
+  expect(eligible({ ...job, salary: "50–65 k€" }, search)).toBe(true);
+  expect(eligible({ ...job, salary: "70000 – 80000" }, search)).toBe(false);
+  expect(
+    eligible(
+      { ...job, description: "Rémunération : 70 000 € brut annuel" },
+      search,
+    ),
+  ).toBe(false);
+  expect(
+    eligible({ ...job, description: "Salaire : 4 800 € brut/mois" }, search),
+  ).toBe(true);
+  expect(
+    eligible(
+      { ...job, description: "Salaire selon profil, jusqu'à 70k€" },
+      search,
+    ),
+  ).toBe(true);
+  expect(publishedPay({ salary: "", description: "Un CA de 500 k€." })).toEqual(
+    [],
+  );
+  expect(
+    publishedPay({ salary: "Mensuel de 2500.0 Euros", description: "" }),
+  ).toEqual([30000]);
+  expect(eligible({ ...job, title: "Head of Data" }, search)).toBe(false);
+  // Titles
+  for (const title of [
+    "Software Engineer",
+    "Ingénieure logiciel embarqué",
+    "Développeur Python",
+    "Backend Engineer",
+  ])
+    expect(eligible({ ...job, title }, search)).toBe(false);
+  // Searches saved before these criteria existed get the same defaults.
+  const legacy = { ...search } as Partial<typeof search>;
+  delete legacy.maxSalary;
+  delete legacy.excludeTitles;
+  expect(
+    eligible({ ...job, title: "Software Engineer" }, legacy as typeof search),
+  ).toBe(false);
+  // A blank cap or list turns the criterion off.
+  expect(
+    eligible(
+      { ...job, title: "Software Engineer", salary: "90k" },
+      { ...search, maxSalary: "", excludeTitles: "" },
+    ),
+  ).toBe(true);
 });

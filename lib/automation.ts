@@ -23,7 +23,8 @@ export async function discover(s: State, actor: string, scheduled = false) {
             ),
           ),
     }))
-    .filter((x) => !scheduled || x.priority > 0)
+    // Quality over quantity: only postings that clear the bar are kept.
+    .filter((x) => x.priority >= (scheduled ? 1 : 50))
     .sort((a, b) => b.priority - a.priority);
   let count = 0;
   await mutate((current) => {
@@ -36,7 +37,7 @@ export async function discover(s: State, actor: string, scheduled = false) {
     count = 0;
     for (const { job } of ranked) {
       if (add(current, job, stamp)) count++;
-      if (count >= 20) break;
+      if (count >= 10) break;
     }
     current.events.unshift({
       ...stamp,

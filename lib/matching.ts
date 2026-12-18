@@ -1,4 +1,11 @@
-import { canonical, type JobInput, type State, today } from "./model";
+import {
+  canonical,
+  criteria,
+  type JobInput,
+  type Search,
+  type State,
+  today,
+} from "./model";
 
 const common = new Set(
   "des les une dans sur pour avec par aux mes ses leur est ces nous vous plus cette du qui que dont tous sein sans comme avoir avez fait faire mise place support and the with from for our your years ans experience travail equipe projet projets project projects gestion management manager chef ingenieur engineer senior junior cdi cdd stage alternance formation france paris anglais francais skills competences".split(
@@ -26,6 +33,84 @@ const words = (s: string) => [
 const specific = (s: string) => words(s).filter((t) => !common.has(t));
 const contains = (text: string, value: string) =>
   !!value && (" " + text + " ").includes(" " + value + " ");
+
+const list = (s: string) =>
+  s
+    .split(",")
+    .map((x) => normalize(x))
+    .filter(Boolean);
+
+// "60k", "60 000 €" or "60000" → 60000. Zero when the cap is blank or unreadable.
+export function salaryCap(text: string) {
+  const m = text
+    .replace(/(\d)[\s.,'\u00a0\u202f](?=\d{3}\b)/g, "$1")
+    .match(/(\d+(?:[.,]\d+)?)\s*(k)?/i);
+  if (!m) return 0;
+  const n = parseFloat(m[1].replace(",", "."));
+  return m[2] || n < 1000 ? n * 1000 : n;
+}
+
+// Annual amounts published for the job. Monthly pay counts twelve times.
+// In descriptions, only figures next to a pay keyword and with a unit count,
+// so revenues, budgets and postcodes are ignored. "Up to" figures are maxima.
+export function publishedPay(j: Pick<JobInput, "salary" | "description">) {
+  const windows: [string, boolean][] = [[j.salary, true]];
+  for (const m of j.description.matchAll(
+    /salaire|r[ée]mun[ée]ration|salary|package|brut annuel|fourchette|compensation/gi,
+  ))
+    windows.push([j.description.slice(m.index, m.index + 100), false]);
+  const pay: number[] = [];
+  for (const [raw, structured] of windows) {
+    const text = raw
+      .replace(/(\d)[\s.,'\u00a0\u202f](?=\d{3}\b)/g, "$1")
+      // "45-55 k€" → "45k - 55 k€", so both bounds carry the unit.
+      .replace(
+        /(\d+(?:[.,]\d+)?)\s*(?:-|–|—|à|a|to)\s*(?=\d+(?:[.,]\d+)?\s*k(?![a-z]))/gi,
+        "$1k - ",
+      );
+    const monthlyLabel = /^\s*mensuel/i.test(text);
+    for (const m of text.matchAll(
+      /(jusqu.{0,4}|up to |max\w*\.? )?(\d+(?:[.,]\d+)?)\s*(k(?![a-z])|€|eur\w*)?\s*(?:€|eur\w*)?\s*(?:brut\s*)?(\/\s*mois|par mois|mensuel|per month|\/\s*month)?/gi,
+    )) {
+      const [, upTo, digits, unit, monthly] = m;
+      if (upTo || (!unit && !structured)) continue;
+      let n = parseFloat(digits.replace(",", "."));
+      if (/^k/i.test(unit || "")) n *= 1000;
+      if ((monthly || monthlyLabel) && n >= 1000 && n < 15000) n *= 12;
+      if (n >= 15000 && n <= 300000) pay.push(n);
+    }
+  }
+  return pay;
+}
+
+const senior =
+  /\b(directeur|directrice|director|head of|vp|vice president|chief|cto|cfo|coo|ceo|principal|staff)\b/;
+
+// Hard criteria. A posting that fails any of them is never stored or suggested.
+export function eligible(
+  j: Pick<JobInput, "title" | "description" | "location" | "salary">,
+  search: Search,
+) {
+  const { maxSalary, excludeTitles } = criteria(search);
+  const title = normalize(j.title);
+  if (list(excludeTitles).some((x) => contains(title, x))) return false;
+  const zone = normalize(search.location);
+  if (zone && zone !== "france") {
+    // Without a location field, the posting itself has to name the zone.
+    const place = normalize(
+      j.location || j.title + " " + j.description.slice(0, 4000),
+    );
+    if (!contains(place, zone)) return false;
+  }
+  const cap = salaryCap(maxSalary);
+  if (cap) {
+    const pay = publishedPay(j);
+    if (pay.length && Math.min(...pay) > cap) return false;
+    // Executive titles almost always pay above a modest cap.
+    if (cap < 80000 && senior.test(title)) return false;
+  }
+  return true;
+}
 
 export function matcher(s: State) {
   const { profile, settings } = s;
@@ -57,6 +142,7 @@ export function matcher(s: State) {
     if (!hits.length || !j.url) return;
     let best = 0;
     for (const search of searches) {
+      if (!eligible(j, search)) continue;
       if (search.avoid.split(",").some((x) => contains(corpus, normalize(x))))
         continue;
       const contract = normalize(search.contract);
@@ -70,7 +156,6 @@ export function matcher(s: State) {
         continue;
       const zone = normalize(search.location);
       const local = contains(corpus, zone);
-      if (!local && j.location && zone !== "france" && !search.remote) continue;
       const role = Math.max(
         ...search.roles.split(",").map((r) => {
           const terms = words(r);

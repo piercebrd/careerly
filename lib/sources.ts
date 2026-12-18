@@ -2,6 +2,7 @@ import { z } from "zod";
 import Parser from "rss-parser";
 import { canonical, emptyJob, jobSchema, JobInput, Search, url } from "./model";
 import { boards, posting, searchParams } from "./job-search";
+import { eligible } from "./matching";
 import { sources } from "./store";
 const env = process.env;
 const list = (s?: string) =>
@@ -78,6 +79,8 @@ export async function collect(searches: Search[], daily = false) {
       source,
     });
     if (!v.success) return;
+    // Location, pay cap and excluded titles hold for every source.
+    if (!searches.some((s) => eligible(v.data, s))) return;
     if (
       filter &&
       !searches.some((s) =>
@@ -180,7 +183,12 @@ export async function collect(searches: Search[], daily = false) {
           const data = await read(
             query(
               "https://api.francetravail.io/partenaire/offresdemploi/v2/offres/search",
-              { motsCles: role, range: "0-19", sort: "1" },
+              {
+                motsCles: role,
+                range: "0-49",
+                sort: "1",
+                ...(canonical(s.location) === "paris" && { departement: "75" }),
+              },
             ),
             { headers: { Authorization: "Bearer " + (await ftToken()) } },
           );
