@@ -46,6 +46,11 @@ const str = z
   .nullish()
   .transform((x) => x || "");
 const location = z.object({ name: str }).nullish();
+// Adzuna names both the employer and the place `display_name`, not `name`.
+const adzunaCompany = z.object({ display_name: str }).nullish();
+const adzunaLocation = z
+  .object({ display_name: str, area: z.array(z.string()).catch([]) })
+  .nullish();
 const array = <T extends z.ZodType>(item: T) => z.array(item).catch([]);
 export async function collect(searches: Search[], daily = false) {
   const jobs: JobInput[] = [],
@@ -158,8 +163,8 @@ export async function collect(searches: Search[], daily = false) {
               results: z.array(
                 z.object({
                   title: str,
-                  company: location,
-                  location,
+                  company: adzunaCompany,
+                  location: adzunaLocation,
                   description: str,
                   redirect_url: str,
                   salary_min: z.number().nullish(),
@@ -171,8 +176,9 @@ export async function collect(searches: Search[], daily = false) {
             offer(
               "Adzuna",
               j.title,
-              j.company?.name || "",
-              j.location?.name || "",
+              j.company?.display_name || "",
+              // Fall back on the most precise area, e.g. ["France", "Ile-de-France", "Paris"].
+              j.location?.display_name || j.location?.area.at(-1) || "",
               j.description,
               j.redirect_url,
               [j.salary_min, j.salary_max].filter(Boolean).join(" – "),
