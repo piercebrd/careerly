@@ -60,6 +60,12 @@ export const profileLabels: Record<keyof Profile, string> = {
 export const blankProfile = profileSchema.parse(
   Object.fromEntries(Object.keys(profileLabels).map((k) => [k, ""])),
 );
+// Absent in searches saved before these criteria existed: read them through criteria().
+export const searchDefaults = {
+  maxSalary: "60k",
+  excludeTitles:
+    "software engineer, software developer, ingénieur logiciel, développeur, développeuse, developer, full stack, fullstack, backend, back end, frontend, front end, devops",
+};
 export const searchSchema = z.object({
   id,
   roles: required,
@@ -73,19 +79,26 @@ export const searchSchema = z.object({
   remote: text,
   salary: text,
   avoid: text,
+  maxSalary: text.default(searchDefaults.maxSalary),
+  excludeTitles: text.default(searchDefaults.excludeTitles),
   active: z.boolean(),
 });
 export type Search = z.infer<typeof searchSchema>;
 export const newSearch = (): Search => ({
   id: crypto.randomUUID(),
   roles: "Ingénieur biomédical",
-  location: "France",
+  location: "Paris",
   country: "fr",
   contract: "",
   remote: "",
   salary: "",
   avoid: "",
+  ...searchDefaults,
   active: true,
+});
+export const criteria = (s: Search) => ({
+  maxSalary: s.maxSalary ?? searchDefaults.maxSalary,
+  excludeTitles: s.excludeTitles ?? searchDefaults.excludeTitles,
 });
 export const routeSchema = z.object({
   provider: z.enum(vendors),

@@ -17,6 +17,7 @@ import {
   scoreSchema,
   Search,
   canonical,
+  criteria,
 } from "./model";
 import { getKey, mutate } from "./store";
 import { lookup } from "./mutations";
@@ -195,9 +196,11 @@ export async function score(s: State, actor: string, j: Job) {
       s,
       actor,
       "Évaluation",
-      'Compare les exigences de cette offre aux preuves du CV et à la recherche active la plus adaptée. Vérifie le métier, les compétences, les années d’expérience, le contrat, le lieu et les exclusions. Un intitulé seul ne suffit pas. Signale les prérequis absents et les informations incertaines, notamment si l’annonce est tronquée. Pondérations = métier, compétences, conditions. JSON seul {"score": entier de 0 à 100,"pros":["..."],"cons":["..."]}, 1 à 4 points de chaque, en français.',
+      'Compare les exigences de cette offre aux preuves du CV et à la recherche active la plus adaptée. Vérifie le métier, les compétences, les années d’expérience, le contrat, le lieu, le salaire maximum (maxSalary) et les exclusions (avoid, excludeTitles). Une offre hors de la ville demandée, au-dessus du salaire maximum ou dont l’intitulé est exclu obtient un score inférieur à 20. Un intitulé seul ne suffit pas. Signale les prérequis absents et les informations incertaines, notamment si l’annonce est tronquée. Pondérations = métier, compétences, conditions. JSON seul {"score": entier de 0 à 100,"pros":["..."],"cons":["..."]}, 1 à 4 points de chaque, en français.',
       {
-        searches: settings.searches.filter((x) => x.active),
+        searches: settings.searches
+          .filter((x) => x.active)
+          .map((x) => ({ ...x, ...criteria(x) })),
         weights: settings.weights,
         job: j,
         profile: { ...profile, name: "", phone: "", email: "" },

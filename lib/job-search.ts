@@ -107,8 +107,9 @@ export function searchParams(s: Search, domains: string[]) {
       .join(" ")
       .slice(0, 390),
     include_domains: domains,
-    search_depth: "basic",
+    // Advanced snippets carry the location and pay that eligibility checks need.
+    search_depth: "advanced",
     time_range: "week",
-    max_results: 8,
+    max_results: 12,
   };
 }

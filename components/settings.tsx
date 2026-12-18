@@ -4,6 +4,7 @@ import {
   routesSchema,
   sameRoute,
   settingsSchema,
+  searchDefaults,
   type Settings as Preferences,
   monthCount,
   newSearch,
@@ -215,6 +216,8 @@ export function Settings() {
                   "remote",
                   "salary",
                   "avoid",
+                  "maxSalary",
+                  "excludeTitles",
                 ] as const
               ).map((k, i) => (
                 <Field
@@ -228,9 +231,15 @@ export function Settings() {
                       "Télétravail",
                       "Salaire souhaité",
                       "Mots à exclure",
+                      "Salaire maximum (offres au-delà ignorées, ex. 60k)",
+                      "Intitulés exclus (séparés par des virgules)",
                     ][i]
                   }
-                  value={x[k]}
+                  value={
+                    x[k] ??
+                    searchDefaults[k as keyof typeof searchDefaults] ??
+                    ""
+                  }
                   on={(v) => update(x.id, { [k]: v })}
                 />
               ))}
