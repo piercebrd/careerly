@@ -60,6 +60,8 @@ Déployez puis vérifiez le domaine attribué. Rectifiez `APP_URL` au besoin. Da
 
 Le rapport quotidien dans **Veille** et le courriel facultatif présentent jusqu’à cinq nouvelles offres au seuil défini dans **Réglages**. Le tri local vérifie les intitulés, les exclusions et les termes du profil enregistré. Les cinq meilleures candidates passent à l’évaluation IA si la clé partagée et le quota le permettent. Le rapport distingue les estimations locales des scores IA. Les extraits indexés peuvent être incomplets ou périmés. Vérifiez le lien avant de postuler. **Veille → Actualiser** actualise seulement la synthèse du marché.
 
+Le lundi et le jeudi, la tâche du matin examine aussi les offres encore « À étudier ». Careerly marque comme vérifiées les offres pertinentes (biomédical, recherche clinique, e-santé, IA en santé et ingénierie d’application) et passe en « Refusée » les offres clairement hors sujet, notamment Remotive, les postes infirmiers et les postes commerciaux sans lien médical. Les offres ambiguës restent à étudier. Inserm et GE HealthCare sont exclus des nouvelles recherches et recommandations. Chaque changement est visible dans **Activité**.
+
 Sans clé de signature Inngest, [Vercel Cron](https://vercel.com/docs/cron-jobs/manage-cron-jobs) utilise `/api/cron` à 07 h UTC, soit 8 h en hiver ou 9 h en été à Paris, avec la précision de votre forfait. Renseigner la clé Inngest désactive ce traitement de secours. Vérifiez la synchronisation. Désactivez les automatisations dans Réglages pour suspendre les tâches quotidiennes.
 
 ### 5. Vérifier la mise en service

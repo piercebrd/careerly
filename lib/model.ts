@@ -262,6 +262,7 @@ export type State = {
     failed: boolean;
   })[];
   lastRun?: string;
+  lastReviewRun?: string;
 };
 export function today(d = new Date()) {
   return new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Paris" }).format(

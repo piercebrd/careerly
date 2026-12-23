@@ -82,14 +82,138 @@ beforeEach(() => {
             title: "Assistant RH",
             url: "https://fr.linkedin.com/jobs/view/789",
           },
+          {
+            ...item,
+            title: "Data Analyst chez Inserm — Paris",
+            url: "https://fr.linkedin.com/jobs/view/801",
+          },
+          {
+            ...item,
+            title: "Data Analyst chez GE HealthCare — Paris",
+            url: "https://fr.linkedin.com/jobs/view/802",
+          },
         ],
       });
     }),
   );
 });
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
+});
+it("reviews the pending backlog on Mondays and Thursdays, once per date", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-12-21T07:00:00Z"));
+  state.settings.searches[0].active = false;
+  const at = "2026-12-01T10:00:00Z";
+  const fixture = (
+    title: string,
+    company = "Demo",
+    description = "",
+    source = "Manuel",
+  ) => ({
+    ...emptyJob(),
+    title,
+    company,
+    description,
+    source,
+    actor: "member@example.test",
+    addedBy: "member@example.test",
+    at,
+    created: at,
+    rev: 1,
+  });
+  const matches = [
+    fixture("Ingénieure biomédicale"),
+    fixture("Clinical Research Associate"),
+    fixture("Cheffe de projet e-santé"),
+    fixture("Data scientist", "Demo", "IA appliquée à l'imagerie médicale"),
+    fixture("Ingénieur d’application"),
+    fixture("Technico-commercial", "Demo", "Vente de dispositifs médicaux"),
+  ];
+  const rejected = [
+    fixture("Ingénieur biomédical", "Demo", "", "Remotive"),
+    fixture("Infirmière", "Demo", "Recherche clinique"),
+    fixture("Account Manager", "Demo", "Logiciels de comptabilité"),
+    fixture("Attachée de recherche clinique", "INSERM U123"),
+    fixture("Application Specialist", "GE HealthCare France"),
+  ];
+  const uncertain = fixture("Chef de projet");
+  const sent = { ...fixture("Infirmier"), status: "Envoyée" as const };
+  const alreadyVerified = {
+    ...fixture("Ingénieur biomédical"),
+    reviewedBy: "member@example.test",
+  };
+  state.jobs = [...matches, ...rejected, uncertain, sent, alreadyVerified];
+  await daily();
+  expect(state.lastReviewRun).toBe("2026-12-21");
+  for (const job of matches)
+    expect(job).toMatchObject({
+      reviewedBy: "Careerly",
+      status: "À étudier",
+      rev: 2,
+      actor: "Careerly",
+    });
+  for (const job of rejected)
+    expect(job).toMatchObject({ status: "Refusée", rev: 2, actor: "Careerly" });
+  expect(uncertain).toMatchObject({ status: "À étudier", rev: 1 });
+  expect(sent).toMatchObject({ status: "Envoyée", rev: 1 });
+  expect(alreadyVerified).toMatchObject({
+    reviewedBy: "member@example.test",
+    rev: 1,
+  });
+  expect(
+    state.events.filter((e) => e.title.startsWith("Tri des offres")),
+  ).toHaveLength(1);
+  await daily();
+  expect(
+    state.events.filter((e) => e.title.startsWith("Tri des offres")),
+  ).toHaveLength(1);
+  const later = fixture("Clinical engineer");
+  state.jobs.push(later);
+  vi.setSystemTime(new Date("2026-12-22T07:00:00Z"));
+  await daily();
+  expect(later.rev).toBe(1);
+  expect(state.lastReviewRun).toBe("2026-12-21");
+  vi.setSystemTime(new Date("2026-12-24T07:00:00Z"));
+  await daily();
+  expect(later).toMatchObject({ reviewedBy: "Careerly", rev: 2 });
+  expect(state.lastReviewRun).toBe("2026-12-24");
+});
+
+it("never recommends excluded employers or explicit off-topic postings", async () => {
+  const { reviewDecision } = await import("../lib/matching");
+  const fixture = (company: string, url: string, source = "Manuel") => ({
+    ...emptyJob(),
+    title: "Data Analyst",
+    company,
+    url,
+    source,
+    description: "Paris CDI Python SQL Tableau",
+    created: new Date().toISOString(),
+    at: new Date().toISOString(),
+    addedBy: "Careerly",
+    actor: "Careerly",
+    rev: 1,
+  });
+  const excluded = [
+    fixture(
+      "Institut national de la santé et de la recherche médicale",
+      "https://example.test/1",
+    ),
+    fixture("GE HEALTHCARE", "https://example.test/2"),
+    fixture("Entreprise à préciser", "https://jobs.lever.co/inserm/123"),
+    fixture(
+      "Entreprise à préciser",
+      "https://careers.gehealthcare.com/jobs/123",
+    ),
+    fixture("Demo", "https://example.test/3", "Remotive"),
+  ];
+  for (const job of excluded) expect(reviewDecision(job)).toBe("refused");
+  state.jobs = [...excluded, fixture("Demo", "https://example.test/4")];
+  expect(recommendations(state, today())).toHaveLength(1);
+  expect(recommendations(state, today())[0].url).toBe("https://example.test/4");
 });
 it("discovers distinct public postings and sends the same CV matches once", async () => {
   await daily();

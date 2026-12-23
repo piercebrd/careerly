@@ -14,6 +14,7 @@ import {
   TicketCheck,
 } from "lucide-react";
 import { canonical, Job, stages, today } from "@/lib/model";
+import { reviewDecision } from "@/lib/matching";
 import {
   AddJob,
   Avatar,
@@ -36,13 +37,14 @@ export const byScore = (a: Job, b: Job) =>
 export function Home() {
   const { me, state: s, go, open } = useSpace();
   const jobs = s.jobs,
-    top = jobs.filter((j) => j.status === stages[0]).sort(byScore);
+    pending = jobs.filter((j) => j.status === stages[0]),
+    top = pending.filter((j) => reviewDecision(j) !== "refused").sort(byScore);
   const tickets = s.tickets
     .filter((t) => !t.done)
     .sort((a, b) => a.due.localeCompare(b.due));
   const name = person(me).split(" ")[0];
   const stats = [
-    [Compass, "Offres à étudier", top.length, "Offres"],
+    [Compass, "Offres à étudier", pending.length, "Offres"],
     [
       Send,
       "Candidatures envoyées",
@@ -172,9 +174,11 @@ export function Jobs() {
           [j.title, j.company, j.description, j.location].join(" "),
         ).includes(canonical(q)) &&
         (!mode ||
-          (mode === 1
-            ? (j.analysis?.score ?? -1) >= s.settings.threshold
-            : !j.analysis)),
+          (j.status !== "Refusée" &&
+            reviewDecision(j) !== "refused" &&
+            (mode === 1
+              ? (j.analysis?.score ?? -1) >= s.settings.threshold
+              : !j.analysis))),
     )
     .sort(byScore);
   return (
