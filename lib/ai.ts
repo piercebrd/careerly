@@ -21,6 +21,7 @@ import {
 } from "./model";
 import { getKey, mutate } from "./store";
 import { lookup } from "./mutations";
+import { inZone } from "./matching";
 export function verifyRoute(s: State, task: Task, expected?: ModelRoute) {
   const saved = s.settings.routes[task];
   if (!expected || !sameRoute(saved, expected)) {
@@ -181,7 +182,7 @@ export function rank(
   };
   const a = overlap(search.roles),
     b = overlap(skills),
-    c = canonical(j.location).includes(canonical(search.location)) ? 1 : 0.4;
+    c = j.location && inZone(j, search.location) ? 1 : 0.4;
   const ban = search.avoid.split(",").some((t) => t.trim() && match(t));
   return Math.round(
     ((100 * (a * w[0] + b * w[1] + c * w[2])) / (w[0] + w[1] + w[2])) *
@@ -196,7 +197,7 @@ export async function score(s: State, actor: string, j: Job) {
       s,
       actor,
       "Évaluation",
-      'Compare les exigences de cette offre aux preuves du CV et à la recherche active la plus adaptée. Vérifie le métier, les compétences, les années d’expérience, le contrat, le lieu, le salaire maximum (maxSalary) et les exclusions (avoid, excludeTitles). Une offre hors de la ville demandée, au-dessus du salaire maximum ou dont l’intitulé est exclu obtient un score inférieur à 20. Un intitulé seul ne suffit pas. Signale les prérequis absents et les informations incertaines, notamment si l’annonce est tronquée. Pondérations = métier, compétences, conditions. JSON seul {"score": entier de 0 à 100,"pros":["..."],"cons":["..."]}, 1 à 4 points de chaque, en français.',
+      'Compare les exigences de cette offre aux preuves du CV et à la recherche active la plus adaptée. Vérifie le métier, les compétences, les années d’expérience, le contrat, le lieu, le salaire maximum (maxSalary) et les exclusions (avoid, excludeTitles). Pour une recherche à Paris, toute l’Île-de-France convient. Un métier voisin en santé (application, recherche clinique, affaires réglementaires, validation) reste recevable selon les preuves du CV. Une offre hors de la zone demandée, au-dessus du salaire maximum ou dont l’intitulé est exclu obtient un score inférieur à 20. Un intitulé seul ne suffit pas. Signale les prérequis absents et les informations incertaines, notamment si l’annonce est tronquée. Pondérations = métier, compétences, conditions. JSON seul {"score": entier de 0 à 100,"pros":["..."],"cons":["..."]}, 1 à 4 points de chaque, en français.',
       {
         searches: settings.searches
           .filter((x) => x.active)

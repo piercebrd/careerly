@@ -140,34 +140,188 @@ export function publishedPay(j: Pick<JobInput, "salary" | "description">) {
   return pay;
 }
 
+// A search on Paris covers Île-de-France: many employers publish the region or a suburb.
+const parisArea = [
+  "paris",
+  "ile de france",
+  "hauts de seine",
+  "seine saint denis",
+  "val de marne",
+  "val d oise",
+  "seine et marne",
+  "yvelines",
+  "essonne",
+  "boulogne billancourt",
+  "issy les moulineaux",
+  "levallois perret",
+  "neuilly sur seine",
+  "courbevoie",
+  "puteaux",
+  "nanterre",
+  "rueil malmaison",
+  "suresnes",
+  "gennevilliers",
+  "asnieres sur seine",
+  "montrouge",
+  "malakoff",
+  "clamart",
+  "meudon",
+  "le plessis robinson",
+  "velizy villacoublay",
+  "guyancourt",
+  "versailles",
+  "saint quentin en yvelines",
+  "gif sur yvette",
+  "palaiseau",
+  "saclay",
+  "orsay",
+  "les ulis",
+  "massy",
+  "rungis",
+  "villejuif",
+  "creteil",
+  "ivry sur seine",
+  "vitry sur seine",
+  "maisons alfort",
+  "vincennes",
+  "aubervilliers",
+  "pantin",
+  "bobigny",
+  "aulnay sous bois",
+  "noisy le grand",
+  "marne la vallee",
+  "cergy",
+  "argenteuil",
+];
+// Too ambiguous for free text, but clear enough in a location field.
+const parisPlaces = [
+  "la defense",
+  "clichy",
+  "colombes",
+  "chatillon",
+  "antony",
+  "bagneux",
+  "velizy",
+  "montreuil",
+  "saint ouen",
+  "gentilly",
+  "evry",
+  "evry courcouronnes",
+  "melun",
+  "meaux",
+  "poissy",
+];
+
+// Without a location field, the posting itself has to name the zone.
+export function inZone(
+  j: Pick<JobInput, "title" | "description" | "location">,
+  location: string,
+) {
+  const zone = normalize(location);
+  if (!zone || zone === "france") return true;
+  const place = normalize(j.location);
+  const text = place || normalize(j.title + " " + j.description.slice(0, 4000));
+  if (contains(text, zone)) return true;
+  if (zone !== "paris" && zone !== "ile de france") return false;
+  return (
+    parisArea.some((x) => contains(text, x)) ||
+    (!!place &&
+      (parisPlaces.some((x) => contains(place, x)) ||
+        // "92 - Ville" or a postcode such as 92100.
+        /^(75|77|78|91|92|93|94|95)\b|\b(75|77|78|91|92|93|94|95)\d{3}\b/.test(
+          place,
+        )))
+  );
+}
+
+const biomedical =
+  /\b(ingenieur\w* (?:en )?(?:genie )?biomedical\w*|(?:biomedical|clinical) engineer\w*|ingenierie biomedicale|genie biomedical)\b/;
+// French and English titles of the same job.
+const families = [
+  biomedical,
+  applications,
+  /\b(recherche clinique|clinical research|essais? cliniques?|clinical trials?|clinical (?:project|study)|chef\w* de projet clinique)\b/,
+  /\b(affaires reglementaires|regulatory affairs|charge\w* (?:des? )?reglementaire)\b/,
+  /\b(ingenieur\w* (?:verification (?:et )?)?validation|(?:verification (?:and )?)?validation engineer\w*)\b/,
+];
+
+// 1 for the searched job, less for a partial or neighbouring title, 0 otherwise.
+export function titleFit(
+  j: Pick<JobInput, "title" | "description" | "location" | "company">,
+  search: Search,
+) {
+  const title = normalize(j.title);
+  const corpus = normalize([j.title, j.description, j.location].join(" "));
+  const tokens = new Set(words(corpus));
+  const comparable = !sales.test(title) && !nursing.test(title);
+  const medicalContext = medical.test(corpus + " " + normalize(j.company));
+  const fit = Math.max(
+    ...search.roles.split(",").map((r) => {
+      const role = normalize(r);
+      if (comparable) {
+        if (families.some((f) => f.test(role) && f.test(title))) return 1;
+        // A biomedical search also covers neighbouring jobs in healthcare.
+        if (
+          biomedical.test(role) &&
+          medicalContext &&
+          families.some((f) => f.test(title))
+        )
+          return 0.8;
+      }
+      const terms = words(r);
+      if (!terms.length || !terms.some((t) => contains(title, t))) return 0;
+      const focus = specific(r);
+      if (focus.length && !focus.some((t) => tokens.has(t))) return 0;
+      return (
+        terms.reduce(
+          (sum, t) => sum + (contains(title, t) ? 1 : tokens.has(t) ? 0.6 : 0),
+          0,
+        ) / terms.length
+      );
+    }),
+  );
+  return fit < 0.6 ? 0 : fit;
+}
+
+// Titles added to indexed searches so neighbouring jobs are found at all.
+export function searchTitles(roles: string) {
+  const titles = roles
+    .split(",")
+    .map((x) => x.trim())
+    .filter(Boolean)
+    .slice(0, 3);
+  if (titles.some((r) => biomedical.test(normalize(r))))
+    titles.push(
+      "Biomedical Engineer",
+      "Ingénieur d'application dispositifs médicaux",
+      "Recherche clinique",
+      "Affaires réglementaires",
+    );
+  return [...new Map(titles.map((t) => [normalize(t), t])).values()];
+}
+
 const senior =
   /\b(directeur|directrice|director|head of|vp|vice president|chief|cto|cfo|coo|ceo|principal|staff)\b/;
 
 // Hard criteria. A posting that fails any of them is never stored or suggested.
-export function eligible(
+export function rejection(
   j: Pick<JobInput, "title" | "description" | "location" | "salary">,
   search: Search,
-) {
+): "title" | "location" | "pay" | undefined {
   const { maxSalary, excludeTitles } = criteria(search);
   const title = normalize(j.title);
-  if (list(excludeTitles).some((x) => contains(title, x))) return false;
-  const zone = normalize(search.location);
-  if (zone && zone !== "france") {
-    // Without a location field, the posting itself has to name the zone.
-    const place = normalize(
-      j.location || j.title + " " + j.description.slice(0, 4000),
-    );
-    if (!contains(place, zone)) return false;
-  }
+  if (list(excludeTitles).some((x) => contains(title, x))) return "title";
+  if (!inZone(j, search.location)) return "location";
   const cap = salaryCap(maxSalary);
   if (cap) {
     const pay = publishedPay(j);
-    if (pay.length && Math.min(...pay) > cap) return false;
+    if (pay.length && Math.min(...pay) > cap) return "pay";
     // Executive titles almost always pay above a modest cap.
-    if (cap < 80000 && senior.test(title)) return false;
+    if (cap < 80000 && senior.test(title)) return "pay";
   }
-  return true;
 }
+export const eligible = (j: Parameters<typeof rejection>[0], search: Search) =>
+  !rejection(j, search);
 
 export function matcher(s: State) {
   const { profile, settings } = s;
@@ -211,24 +365,9 @@ export function matcher(s: State) {
         )
       )
         continue;
-      const zone = normalize(search.location);
-      const local = contains(corpus, zone);
-      const role = Math.max(
-        ...search.roles.split(",").map((r) => {
-          const terms = words(r);
-          if (!terms.length || !terms.some((t) => contains(title, t))) return 0;
-          const focus = specific(r);
-          if (focus.length && !focus.some((t) => tokens.has(t))) return 0;
-          return (
-            terms.reduce(
-              (sum, t) =>
-                sum + (contains(title, t) ? 1 : tokens.has(t) ? 0.6 : 0),
-              0,
-            ) / terms.length
-          );
-        }),
-      );
-      if (role < 0.6) continue;
+      const local = inZone(j, search.location);
+      const role = titleFit(j, search);
+      if (!role) continue;
       const alignment = Math.min(
         1,
         supporting.length / Math.min(4, evidence.size),

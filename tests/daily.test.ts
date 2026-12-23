@@ -285,7 +285,7 @@ it("reuses the daily report when retrying a failed notification", async () => {
   expect(state.digests).toHaveLength(1);
   expect(sent).toContain("python");
 });
-it("keeps only Paris postings under the pay cap and drops excluded titles", async () => {
+it("keeps only Paris area postings under the pay cap and drops excluded titles", async () => {
   const { eligible, publishedPay, salaryCap } = await import("../lib/matching");
   const search = { ...newSearch(), roles: "Data Analyst" };
   const job = {
@@ -299,7 +299,27 @@ it("keeps only Paris postings under the pay cap and drops excluded titles", asyn
   expect(eligible(job, search)).toBe(true);
   // Location
   expect(eligible({ ...job, location: "Lyon" }, search)).toBe(false);
-  expect(eligible({ ...job, location: "Île-de-France" }, search)).toBe(false);
+  expect(eligible({ ...job, location: "Île-de-France" }, search)).toBe(true);
+  for (const location of [
+    "Boulogne-Billancourt",
+    "Massy, Essonne",
+    "92 - NANTERRE",
+    "94800 Villejuif",
+    "La Défense",
+  ])
+    expect(eligible({ ...job, location }, search)).toBe(true);
+  for (const location of ["Boulogne-sur-Mer", "69 - LYON 03", "Lille 59000"])
+    expect(eligible({ ...job, location }, search)).toBe(false);
+  expect(
+    eligible(
+      { ...job, location: "", description: "Secteur de la défense, à Lyon" },
+      search,
+    ),
+  ).toBe(false);
+  // Other cities stay strict.
+  expect(
+    eligible({ ...job, location: "Massy" }, { ...search, location: "Lyon" }),
+  ).toBe(false);
   expect(eligible({ ...job, location: "" }, search)).toBe(false);
   expect(
     eligible(
@@ -355,4 +375,42 @@ it("keeps only Paris postings under the pay cap and drops excluded titles", asyn
       { ...search, maxSalary: "", excludeTitles: "" },
     ),
   ).toBe(true);
+});
+it("matches English and neighbouring healthcare titles for a biomedical search", async () => {
+  const { titleFit } = await import("../lib/matching");
+  const search = newSearch();
+  const fit = (title: string, description = "Dispositifs médicaux") =>
+    titleFit({ ...emptyJob(), title, description }, search);
+  expect(fit("Ingénieure biomédicale")).toBe(1);
+  expect(fit("Biomedical Engineer")).toBe(1);
+  for (const title of [
+    "Ingénieur d'Application TAVI",
+    "Attachée de recherche clinique",
+    "Regulatory Affairs Specialist",
+    "Ingénieur Vérification et Validation",
+  ])
+    expect(fit(title)).toBe(0.8);
+  expect(fit("Ingénieur validation", "Secteur automobile")).toBe(0);
+  for (const title of ["Clinical Research Sales Manager", "Comptable"])
+    expect(fit(title)).toBe(0);
+  state.profile.skills = "Dispositifs médicaux, ISO 13485, imagerie, Python";
+  state.settings.searches = [search];
+  const job = {
+    ...emptyJob(),
+    title: "Ingénieur d'Application TAVI",
+    location: "Île-de-France",
+    description: "Dispositifs médicaux, imagerie, ISO 13485",
+    url: "https://example.test/tavi",
+  };
+  expect(matcher(state)(job)?.score).toBeGreaterThanOrEqual(75);
+});
+it("explains in the report why postings were set aside", async () => {
+  await daily();
+  // 9 results from each of 4 boards. Every one is added or explained.
+  const { coverage } = state.digests[0];
+  expect(coverage).toContain("4 offre(s) ajoutée(s). 36 annonce(s) reçue(s)");
+  const [, rejected] = coverage!.split("écartées : ");
+  const counts = [...rejected.matchAll(/(?:^|, )(\d+) /g)].map((m) => +m[1]);
+  expect(counts.reduce((a, b) => a + b, 0)).toBe(32);
+  expect(sent).toContain(coverage!.trim());
 });
