@@ -34,6 +34,63 @@ const specific = (s: string) => words(s).filter((t) => !common.has(t));
 const contains = (text: string, value: string) =>
   !!value && (" " + text + " ").includes(" " + value + " ");
 
+const excludedEmployers =
+  /\b(inserm|institut national de la sante et de la recherche medicale|ge health care|ge healthcare|gehealthcare)\b/;
+
+export function excludedEmployer(
+  job: Pick<JobInput, "company" | "title" | "url">,
+) {
+  // Some indexed postings leave the company blank and identify it in the title or URL.
+  const url = URL.canParse(job.url) ? new URL(job.url) : undefined;
+  return excludedEmployers.test(
+    canonical([job.company, job.title, url?.hostname, url?.pathname].join(" ")),
+  );
+}
+
+const medical =
+  /\b(biomedical\w*|medtech|medical\w*|medecine|sante|health(?:care)?|health tech|clinique\w*|clinical\w*|hospital\w*|hopita\w*|pharma\w*|imagerie|diagnostic\w*|dispositifs? medicaux|medical devices?)\b/;
+const relevantTitle =
+  /\b(biomedical\w*|bio medical\w*|recherche clinique|clinical research|clinical trials?|essais? cliniques?|attache\w* de recherche clinique|clinical (?:project|study|data|trial|application\w*)|chef\w* de projet clinique|sante numerique|e sante|digital health|health tech|healthtech|medtech|(?:ia|ai|intelligence artificielle) (?:en |in |for )?(?:sante|health\w*|medical\w*)|ingenier\w* clinique|clinical engineer\w*)\b/;
+const applications =
+  /\b(ingenieur\w* (?:d |des? )?applications?|(?:field )?applications? (?:engineer\w*|specialist\w*)|specialiste (?:d |des? )?applications?)\b/;
+const nursing = /\b(infirmier\w*|nurse\w*|nursing|aides? soignant\w*)\b/;
+const sales =
+  /\b(commercia\w*|sales|business develop\w*|account manager\w*|charge\w* d affaires|technico commercial\w*)\b/;
+const unrelated =
+  /\b(comptable\w*|accountant\w*|audit financ\w*|banqu\w*|banking|immobilier|real estate|restauration|restaurant|serveur\w*|cuisinier\w*|recruteur\w*|recruiter\w*|ressources humaines|human resources|retail|logistique|logistics|automobile|automotive|construction|btp)\b/;
+
+export function reviewDecision(
+  job: JobInput,
+): "verified" | "refused" | undefined {
+  if (
+    excludedEmployer(job) ||
+    canonical(job.source) === "remotive" ||
+    (URL.canParse(job.url) &&
+      /(^|\.)remotive\.com$/.test(new URL(job.url).hostname))
+  )
+    return "refused";
+  const title = normalize(job.title);
+  const content = normalize(
+    [job.title, job.company, job.description].join(" "),
+  );
+  const medicalContext = medical.test(content);
+  if (nursing.test(title)) return "refused";
+  if (sales.test(title)) return medicalContext ? "verified" : "refused";
+  if (relevantTitle.test(title)) return "verified";
+  if (applications.test(title)) {
+    return !medicalContext && unrelated.test(content) ? "refused" : "verified";
+  }
+  if (unrelated.test(title)) return "refused";
+  if (
+    medicalContext &&
+    /\b(ingenieur\w*|engineer\w*|research\w*|chercheur\w*|data|scientist\w*|qualite|quality|regulatory|reglementaire|validation|consultant\w*|projet|project|product|produit|analyst\w*|specialist\w*|coordinateur\w*|coordinator\w*)\b/.test(
+      title,
+    )
+  )
+    return "verified";
+  if (!medicalContext && unrelated.test(content)) return "refused";
+}
+
 const list = (s: string) =>
   s
     .split(",")
@@ -201,7 +258,8 @@ export function dailyCandidates(s: State, date: string) {
       if (
         job.addedBy !== "Careerly" ||
         today(new Date(job.created)) !== date ||
-        job.status !== "À étudier"
+        job.status !== "À étudier" ||
+        reviewDecision(job) === "refused"
       )
         return [];
       const fit = match(job);

@@ -6,7 +6,48 @@ import {
   Problem,
   State,
   Stamp,
+  today,
 } from "./model";
+import { reviewDecision } from "./matching";
+
+export function reviewDay(date: string) {
+  const weekday = new Date(date + "T00:00:00Z").getUTCDay();
+  return weekday === 1 || weekday === 4;
+}
+
+export function reviewPendingJobs(s: State, stamp: Stamp) {
+  const date = today(new Date(stamp.at));
+  if (!s.settings.automation || !reviewDay(date) || s.lastReviewRun === date)
+    return;
+  let verified = 0,
+    refused = 0;
+  for (const job of s.jobs) {
+    if (job.status !== "À étudier") continue;
+    const decision = reviewDecision(job);
+    let title: string;
+    if (decision === "refused") {
+      job.status = "Refusée";
+      title = "À étudier → Refusée";
+      refused++;
+    } else if (decision === "verified" && !job.reviewedBy) {
+      job.reviewedBy = stamp.actor;
+      title = "Offre vérifiée";
+      verified++;
+    } else continue;
+    job.rev++;
+    Object.assign(job, stamp);
+    s.events.unshift({
+      ...stamp,
+      title: title + " · " + job.company,
+      ref: job.id,
+    });
+  }
+  s.lastReviewRun = date;
+  s.events.unshift({
+    ...stamp,
+    title: `Tri des offres · ${verified} vérifiée(s) · ${refused} refusée(s)`,
+  });
+}
 export function lookup(s: State, id: string) {
   const j = s.jobs.find((j) => j.id === id);
   if (!j) throw new Problem("Offre introuvable.");

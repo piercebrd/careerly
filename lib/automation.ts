@@ -1,6 +1,11 @@
-import { matcher, dailyCandidates, recommendations } from "./matching";
+import {
+  matcher,
+  dailyCandidates,
+  recommendations,
+  reviewDecision,
+} from "./matching";
 import { ask, rank, score, verifyRoute } from "./ai";
-import { add, lookup } from "./mutations";
+import { add, lookup, reviewDay, reviewPendingJobs } from "./mutations";
 import { ModelRoute, State, Problem, today, Job, monthCount } from "./model";
 import { collect, news } from "./sources";
 import { getKey, loadState, members, mutate } from "./store";
@@ -13,6 +18,7 @@ export async function discover(s: State, actor: string, scheduled = false) {
   const match = matcher(s);
   const stamp = { actor, at: now() };
   const ranked = jobs
+    .filter((job) => reviewDecision(job) !== "refused")
     .map((job) => ({
       job,
       priority: scheduled
@@ -226,7 +232,14 @@ export async function daily(
   const { payload: s } = await loadState(),
     actor = "Careerly",
     date = today();
-  if (!s.settings.automation || s.lastRun === date) return;
+  if (!s.settings.automation) return;
+  if (reviewDay(date) && s.lastReviewRun !== date) {
+    await step("revue des offres", async () => {
+      const stamp = { actor, at: now() };
+      await mutate((current) => reviewPendingJobs(current, stamp));
+    });
+  }
+  if (s.lastRun === date) return;
   const reportForToday = (state: State) =>
     state.digests.find(
       (d) => d.actor === actor && d.matches && today(new Date(d.at)) === date,
@@ -338,7 +351,12 @@ export function shortlist(s: State) {
       ...active.map((x) => rank(j, x, s.profile.skills, s.settings.weights)),
     );
   return s.jobs
-    .filter((j) => !j.analysis && j.status === "À étudier")
+    .filter(
+      (j) =>
+        !j.analysis &&
+        j.status === "À étudier" &&
+        reviewDecision(j) !== "refused",
+    )
     .sort((a, b) => priority(b) - priority(a))
     .slice(0, 5)
     .map((j) => j.id);

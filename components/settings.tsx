@@ -286,7 +286,8 @@ export function Settings() {
             checked={s.automation}
             onChange={(e) => set({ ...s, automation: e.target.checked })}
           />
-          Recherche, évaluation et synthèse quotidiennes
+          Recherche, évaluation et synthèse quotidiennes · tri des offres le
+          lundi et le jeudi
         </label>
         <label className="toggle">
           <input
