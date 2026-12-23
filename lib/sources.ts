@@ -2,7 +2,7 @@ import { z } from "zod";
 import Parser from "rss-parser";
 import { canonical, emptyJob, jobSchema, JobInput, Search, url } from "./model";
 import { boards, posting, searchParams } from "./job-search";
-import { eligible } from "./matching";
+import { rejection, titleFit } from "./matching";
 import { sources } from "./store";
 const env = process.env;
 const list = (s?: string) =>
@@ -51,11 +51,19 @@ const adzunaCompany = z.object({ display_name: str }).nullish();
 const adzunaLocation = z
   .object({ display_name: str, area: z.array(z.string()).catch([]) })
   .nullish();
+export type Tally = {
+  found: number;
+  unusable: number;
+  title: number;
+  location: number;
+  pay: number;
+};
 const array = <T extends z.ZodType>(item: T) => z.array(item).catch([]);
 export async function collect(searches: Search[], daily = false) {
   const jobs: JobInput[] = [],
     errors = new Set<string>(),
-    runs: Promise<void>[] = [];
+    runs: Promise<void>[] = [],
+    tally: Tally = { found: 0, unusable: 0, title: 0, location: 0, pay: 0 };
   function run(name: string, fn: () => Promise<void>) {
     runs.push(
       fn().catch(() => {
@@ -73,6 +81,7 @@ export async function collect(searches: Search[], daily = false) {
     salary = "",
     filter = false,
   ) {
+    tally.found++;
     const v = jobSchema.safeParse({
       ...emptyJob(),
       title: clean(title),
@@ -83,21 +92,32 @@ export async function collect(searches: Search[], daily = false) {
       salary,
       source,
     });
-    if (!v.success) return;
+    if (!v.success) {
+      tally.unusable++;
+      return;
+    }
     // Location, pay cap and excluded titles hold for every source.
-    if (!searches.some((s) => eligible(v.data, s))) return;
+    const reasons = searches.map((s) => rejection(v.data, s));
+    if (reasons.every((x) => x)) {
+      tally[reasons[0]!]++;
+      return;
+    }
     if (
       filter &&
-      !searches.some((s) =>
-        terms(s).some((t) =>
-          canonical(t)
-            .split(" ")
-            .filter((x) => x.length > 3)
-            .some((x) => canonical(title).includes(x)),
-        ),
+      !searches.some(
+        (s) =>
+          titleFit(v.data, s) ||
+          terms(s).some((t) =>
+            canonical(t)
+              .split(" ")
+              .filter((x) => x.length > 3)
+              .some((x) => canonical(title).includes(x)),
+          ),
       )
-    )
+    ) {
+      tally.title++;
       return;
+    }
     jobs.push(v.data);
   }
   const enabled = sources();
@@ -119,6 +139,10 @@ export async function collect(searches: Search[], daily = false) {
                 j.description,
                 j.url,
               );
+            else {
+              tally.found++;
+              tally.unusable++;
+            }
           }
         });
       }
@@ -193,7 +217,7 @@ export async function collect(searches: Search[], daily = false) {
                 motsCles: role,
                 range: "0-49",
                 sort: "1",
-                ...(canonical(s.location) === "paris" && { departement: "75" }),
+                ...(canonical(s.location) === "paris" && { region: "11" }),
               },
             ),
             { headers: { Authorization: "Bearer " + (await ftToken()) } },
@@ -341,7 +365,7 @@ export async function collect(searches: Search[], daily = false) {
         );
     });
   await Promise.all(runs);
-  return { jobs, errors: [...errors], total: runs.length };
+  return { jobs, errors: [...errors], total: runs.length, tally };
 }
 function tavily(params: Record<string, unknown>) {
   return read("https://api.tavily.com/search", {

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { type Search } from "./model";
+import { searchTitles } from "./matching";
 
 export const boards = [
   { source: "LinkedIn", domains: ["linkedin.com"] },
@@ -98,7 +99,7 @@ export function posting(raw: unknown, board: (typeof boards)[number]) {
 export function searchParams(s: Search, domains: string[]) {
   return {
     query: [
-      s.roles.split(",").slice(0, 3).join(" OR "),
+      searchTitles(s.roles).join(" OR "),
       s.location,
       s.contract,
       s.remote,

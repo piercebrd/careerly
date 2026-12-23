@@ -3,6 +3,7 @@ import {
   dailyCandidates,
   recommendations,
   reviewDecision,
+  titleFit,
 } from "./matching";
 import { ask, rank, score, verifyRoute } from "./ai";
 import { add, lookup, reviewDay, reviewPendingJobs } from "./mutations";
@@ -14,11 +15,11 @@ export async function discover(s: State, actor: string, scheduled = false) {
   const searches = s.settings.searches.filter((x) => x.active);
   if (!searches.length)
     throw new Problem("Activez une recherche dans Réglages.");
-  const { jobs, errors, total } = await collect(searches, scheduled);
+  const { jobs, errors, total, tally } = await collect(searches, scheduled);
   const match = matcher(s);
   const stamp = { actor, at: now() };
-  const ranked = jobs
-    .filter((job) => reviewDecision(job) !== "refused")
+  const accepted = jobs.filter((job) => reviewDecision(job) !== "refused");
+  const ranked = accepted
     .map((job) => ({
       job,
       priority: scheduled
@@ -32,7 +33,14 @@ export async function discover(s: State, actor: string, scheduled = false) {
     // Quality over quantity: only postings that clear the bar are kept.
     .filter((x) => x.priority >= (scheduled ? 1 : 50))
     .sort((a, b) => b.priority - a.priority);
-  let count = 0;
+  const kept = new Set(ranked.map((x) => x.job));
+  const weak = accepted.filter((job) => !kept.has(job));
+  const offTitle = weak.filter(
+    (job) => !searches.some((x) => titleFit(job, x)),
+  ).length;
+  let count = 0,
+    known = 0,
+    capped = 0;
   await mutate((current) => {
     if (
       scheduled &&
@@ -40,10 +48,14 @@ export async function discover(s: State, actor: string, scheduled = false) {
         current.settingsRev !== s.settingsRev)
     )
       throw new Problem("Profil ou critères modifiés pendant la recherche.");
-    count = 0;
-    for (const { job } of ranked) {
+    count = known = capped = 0;
+    for (const [i, { job }] of ranked.entries()) {
+      if (count >= 10) {
+        capped = ranked.length - i;
+        break;
+      }
       if (add(current, job, stamp)) count++;
-      if (count >= 10) break;
+      else known++;
     }
     current.events.unshift({
       ...stamp,
@@ -54,12 +66,33 @@ export async function discover(s: State, actor: string, scheduled = false) {
         (errors.length ? " · Indisponible : " + errors.join(", ") : ""),
     });
   });
+  // Every posting received is accounted for, so an empty report explains itself.
+  const rejected = (
+    [
+      [tally.location, "hors zone"],
+      [tally.title + offTitle, "intitulé différent"],
+      [tally.pay, "salaire ou niveau trop élevé"],
+      [jobs.length - accepted.length, "hors sujet ou employeur exclu"],
+      [weak.length - offTitle, "critères ou CV insuffisants"],
+      [known, "déjà enregistrée(s) ou en double"],
+      [capped, "au-delà de la limite de 10"],
+      [tally.unusable, "page inexploitable ou expirée"],
+    ] as const
+  )
+    .filter(([n]) => n)
+    .map(([n, label]) => n + " " + label);
+  const breakdown =
+    tally.found +
+    " annonce(s) reçue(s)" +
+    (rejected.length ? ", écartées : " + rejected.join(", ") : "") +
+    ". ";
   const ids = scheduled ? [] : shortlist((await loadState()).payload);
   return {
     ids,
     message:
       count +
       " offre(s) ajoutée(s). " +
+      breakdown +
       (errors.length
         ? "Sources en erreur : " + errors.join(", ")
         : total
